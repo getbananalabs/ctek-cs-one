@@ -1,3 +1,4 @@
 pytest-homeassistant-custom-component==0.13.375
 ruff==0.17.8
 mypy==2.5.0
+habluetooth==7.1.2
