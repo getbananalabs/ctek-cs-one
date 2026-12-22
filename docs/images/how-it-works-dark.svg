@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 440" width="1200" height="440" role="img" aria-label="The charger sends its readings to the CTEK cloud and the integration passes them to Home Assistant">
+<title>The charger sends its readings to the CTEK cloud and the integration passes them to Home Assistant</title>
+<defs>
+  <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0c1420"/><stop offset="1" stop-color="#0d2229"/></linearGradient>
+  <linearGradient id="va" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3ddba4" stop-opacity="0.28"/><stop offset="1" stop-color="#3ddba4" stop-opacity="0"/></linearGradient>
+</defs>
+<style>
+  text { font-family: -apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif; fill: #eef4f8; }
+  .soft { fill: #a3b4c5; }
+  .flow { stroke-dasharray: 2 12; stroke-linecap: round; animation: flow 1.1s linear infinite; }
+  .slow { animation-duration: 3.2s; }
+  @keyframes flow { to { stroke-dashoffset: -14; } }
+  .pulse { animation: pulse 2.4s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: 0.25; } }
+  @media (prefers-reduced-motion: reduce) { .flow, .pulse { animation: none; } }
+</style>
+<rect x="0.5" y="0.5" width="1199" height="439" rx="28" fill="url(#bg)" stroke="#2a3a4d"/>
+<text x="56" y="70" font-size="28" font-weight="700" class="" text-anchor="start">How your readings get to Home Assistant</text><rect x="56" y="120" width="250" height="196" rx="20" fill="#152030" stroke="#2a3a4d" stroke-width="1.5"/><text x="80" y="236" font-size="23" font-weight="680" class="" text-anchor="start">CS ONE Gen 2</text><text x="80" y="266" font-size="17" font-weight="400" class="soft" text-anchor="start">measures and sends</text><text x="80" y="290" font-size="17" font-weight="400" class="soft" text-anchor="start">over your Wi-Fi</text><rect x="420" y="120" width="250" height="196" rx="20" fill="#152030" stroke="#2a3a4d" stroke-width="1.5"/><text x="444" y="236" font-size="23" font-weight="680" class="" text-anchor="start">CTEK cloud</text><text x="444" y="266" font-size="17" font-weight="400" class="soft" text-anchor="start">the same service</text><text x="444" y="290" font-size="17" font-weight="400" class="soft" text-anchor="start">the CTEK app uses</text><rect x="868" y="120" width="276" height="196" rx="20" fill="#152030" stroke="#2a3a4d" stroke-width="1.5"/><text x="892" y="236" font-size="23" font-weight="680" class="" text-anchor="start">Home Assistant</text><text x="892" y="266" font-size="17" font-weight="400" class="soft" text-anchor="start">this integration turns</text><text x="892" y="290" font-size="17" font-weight="400" class="soft" text-anchor="start">messages into entities</text>
+<g transform="translate(80 144) scale(0.23)">
+<defs>
+  <linearGradient id="ib" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#12454a"/><stop offset="1" stop-color="#0b1a2a"/>
+  </linearGradient>
+  <linearGradient id="if" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#5cf0bd"/><stop offset="1" stop-color="#1fb485"/>
+  </linearGradient>
+  <clipPath id="ic"><rect x="55" y="95" width="146" height="98" rx="11"/></clipPath>
+</defs>
+<rect width="256" height="256" rx="58" fill="url(#ib)"/>
+<rect x="70" y="61" width="30" height="24" rx="6" fill="#eef8f5"/>
+<rect x="156" y="61" width="30" height="24" rx="6" fill="#eef8f5"/>
+<rect x="44" y="84" width="168" height="120" rx="21" fill="none" stroke="#eef8f5" stroke-width="12"/>
+<g clip-path="url(#ic)">
+  <path d="M55 176 C92 170 108 124 146 119 C168 116 184 116 201 116 V193 H55Z" fill="url(#if)"/>
+</g>
+<path d="M136 100 L101 150 H124 L117 188 L156 135 H131 Z" fill="#ffffff" stroke="#0d2a33" stroke-width="7" stroke-linejoin="round" paint-order="stroke"/>
+</g>
+<path transform="translate(447 147) scale(1.12)" d="M12 44 H42 A11 11 0 0 0 43.5 22 A16 16 0 0 0 13 18 A13 13 0 0 0 12 44Z" fill="none" stroke="#7fb0ff" stroke-width="4.4" stroke-linejoin="round"/>
+<path d="M896 176 L924 150 L952 176 V202 H896Z" fill="none" stroke="#3ddba4" stroke-width="5" stroke-linejoin="round"/>
+<path d="M314 218 H412" stroke="#3ddba4" stroke-width="6" class="flow"/>
+<path d="M678 176 H860" stroke="#3ddba4" stroke-width="6" class="flow"/>
+<path d="M678 262 H860" stroke="#7fb0ff" stroke-width="6" class="flow slow"/>
+<text x="769" y="156" font-size="17" font-weight="650" class="" text-anchor="middle" style="fill:#3ddba4">Live messages</text>
+<text x="769" y="206" font-size="16" font-weight="400" class="soft" text-anchor="middle">every 15 seconds</text>
+<text x="769" y="242" font-size="17" font-weight="650" class="" text-anchor="middle" style="fill:#7fb0ff">Device list</text>
+<text x="769" y="292" font-size="16" font-weight="400" class="soft" text-anchor="middle">every 5 minutes</text>
+<path d="M56 356 H1144" stroke="#2a3a4d" stroke-width="1.5"/>
+<text x="56" y="398" font-size="19" font-weight="650" class="" text-anchor="start">One way only.</text>
+<text x="190" y="398" font-size="19" font-weight="400" class="soft" text-anchor="start">The integration reads. It has no code that could start, stop or change a charge.</text>
+
+</svg>

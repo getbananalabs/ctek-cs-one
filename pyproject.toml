@@ -1,0 +1,36 @@
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+timeout = 15
+addopts = "--strict-markers"
+
+[tool.coverage.run]
+source = ["custom_components.ctek_cs_one"]
+branch = true
+
+[tool.ruff]
+target-version = "py314"
+line-length = 88
+
+[tool.ruff.lint]
+select = ["ASYNC", "B", "BLE", "C4", "D", "E", "F", "G", "I", "N", "PERF", "PL", "PT", "RET", "RUF", "S", "SIM", "TRY", "UP", "W"]
+ignore = ["BLE001", "D203", "D213", "PLR0913", "PLR2004", "S311", "TRY003", "TRY300"]
+
+[tool.ruff.lint.isort]
+force-sort-within-sections = true
+combine-as-imports = true
+section-order = ["future", "standard-library", "third-party", "homeassistant", "first-party", "local-folder"]
+known-first-party = ["custom_components"]
+
+[tool.ruff.lint.isort.sections]
+homeassistant = ["homeassistant"]
+
+[tool.ruff.lint.per-file-ignores]
+"dev/draw_images.py" = ["E501"]
+"tests/*" = ["D", "PLR0915", "PLR0917", "S101", "S105", "S106"]
+
+[tool.mypy]
+python_version = "3.14"
+strict = true
+implicit_reexport = true
+packages = ["custom_components.ctek_cs_one"]

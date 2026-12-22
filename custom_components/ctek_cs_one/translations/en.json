@@ -1,0 +1,140 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect your CTEK account",
+        "description": "Sign in with the same account as in the CTEK app. The integration only reads data and never controls the charger.",
+        "data": {
+          "username": "Email",
+          "password": "Password",
+          "client_id": "Client ID",
+          "client_secret": "Client secret"
+        },
+        "data_description": {
+          "username": "The email address you use in the CTEK app.",
+          "password": "The password you use in the CTEK app. Only its hash is stored.",
+          "client_id": "The first part of the application key. See the documentation.",
+          "client_secret": "The second part of the application key."
+        }
+      },
+      "reauth_confirm": {
+        "title": "Sign in again",
+        "description": "CTEK no longer accepts the credentials for {username}.",
+        "data": {
+          "password": "Password",
+          "client_id": "Client ID",
+          "client_secret": "Client secret"
+        },
+        "data_description": {
+          "password": "The password you use in the CTEK app. Only its hash is stored.",
+          "client_id": "Leave empty to keep the current value.",
+          "client_secret": "Leave empty to keep the current value."
+        }
+      },
+      "reconfigure": {
+        "title": "Change the credentials",
+        "description": "Enter the current password for {username}.",
+        "data": {
+          "password": "Password",
+          "client_id": "Client ID",
+          "client_secret": "Client secret"
+        },
+        "data_description": {
+          "password": "The password you use in the CTEK app. Only its hash is stored.",
+          "client_id": "Leave empty to keep the current value.",
+          "client_secret": "Leave empty to keep the current value."
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "CTEK did not accept the email address or password.",
+      "invalid_client_key": "CTEK did not accept the application key. It may have changed.",
+      "cannot_connect": "The CTEK cloud cannot be reached. Try again later.",
+      "unexpected_response": "The CTEK cloud sent an unexpected answer. The service may have changed.",
+      "no_chargers": "There is no CS ONE Gen 2 charger in this account.",
+      "unknown": "Something went wrong. See the Home Assistant log for details."
+    },
+    "abort": {
+      "already_configured": "This account is already set up.",
+      "reauth_successful": "You are signed in again.",
+      "reconfigure_successful": "The credentials have been changed."
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "session": {
+        "name": "Charging session"
+      },
+      "error_critical": {
+        "name": "Critical error"
+      },
+      "error_recoverable": {
+        "name": "Recoverable error"
+      },
+      "cloud": {
+        "name": "Cloud connection"
+      },
+      "live_data": {
+        "name": "Live data"
+      }
+    },
+    "sensor": {
+      "phase": {
+        "name": "Phase",
+        "state": {
+          "idle": "Idle",
+          "starting": "Starting",
+          "bulk": "Bulk",
+          "absorption": "Absorption",
+          "float": "Float"
+        }
+      },
+      "program": {
+        "name": "Program",
+        "state": {
+          "apto": "APTO",
+          "recond": "RECOND",
+          "supply": "SUPPLY",
+          "wake_up": "WAKE UP"
+        }
+      },
+      "time_remaining": {
+        "name": "Time remaining (raw value)"
+      },
+      "state_code": {
+        "name": "State code"
+      },
+      "last_reading": {
+        "name": "Last reading"
+      },
+      "connector_status": {
+        "name": "Connector status"
+      },
+      "charge_history": {
+        "name": "Charge delivered in 30 days",
+        "state_attributes": {
+          "charges": {
+            "name": "Charges"
+          }
+        }
+      },
+      "session_charge": {
+        "name": "Charge delivered this session"
+      }
+    }
+  },
+  "exceptions": {
+    "invalid_auth": {
+      "message": "CTEK did not accept the email address or password."
+    },
+    "invalid_client_key": {
+      "message": "CTEK did not accept the application key. It may have changed."
+    },
+    "cannot_connect": {
+      "message": "The CTEK cloud cannot be reached. Try again later."
+    },
+    "unexpected_response": {
+      "message": "The CTEK cloud sent an unexpected answer. The service may have changed."
+    }
+  }
+}

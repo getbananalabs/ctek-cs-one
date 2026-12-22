@@ -1,0 +1,140 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Připojení účtu CTEK",
+        "description": "Přihlaste se stejným účtem jako v aplikaci CTEK. Integrace data jen čte a nabíječku nikdy neovládá.",
+        "data": {
+          "username": "E-mail",
+          "password": "Heslo",
+          "client_id": "ID klienta",
+          "client_secret": "Tajný klíč klienta"
+        },
+        "data_description": {
+          "username": "E-mail, který používáte v aplikaci CTEK.",
+          "password": "Heslo, které používáte v aplikaci CTEK. Uloží se jen jeho otisk.",
+          "client_id": "První část klíče aplikace. Postup najdete v dokumentaci.",
+          "client_secret": "Druhá část klíče aplikace."
+        }
+      },
+      "reauth_confirm": {
+        "title": "Nové přihlášení",
+        "description": "CTEK už nepřijímá přihlašovací údaje účtu {username}.",
+        "data": {
+          "password": "Heslo",
+          "client_id": "ID klienta",
+          "client_secret": "Tajný klíč klienta"
+        },
+        "data_description": {
+          "password": "Heslo, které používáte v aplikaci CTEK. Uloží se jen jeho otisk.",
+          "client_id": "Chcete-li ponechat současnou hodnotu, nechte pole prázdné.",
+          "client_secret": "Chcete-li ponechat současnou hodnotu, nechte pole prázdné."
+        }
+      },
+      "reconfigure": {
+        "title": "Změna přihlašovacích údajů",
+        "description": "Zadejte současné heslo účtu {username}.",
+        "data": {
+          "password": "Heslo",
+          "client_id": "ID klienta",
+          "client_secret": "Tajný klíč klienta"
+        },
+        "data_description": {
+          "password": "Heslo, které používáte v aplikaci CTEK. Uloží se jen jeho otisk.",
+          "client_id": "Chcete-li ponechat současnou hodnotu, nechte pole prázdné.",
+          "client_secret": "Chcete-li ponechat současnou hodnotu, nechte pole prázdné."
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "CTEK nepřijal e-mail nebo heslo.",
+      "invalid_client_key": "CTEK nepřijal klíč aplikace. Možná se změnil.",
+      "cannot_connect": "Cloud CTEK není dostupný. Zkuste to později.",
+      "unexpected_response": "Cloud CTEK poslal neočekávanou odpověď. Služba se možná změnila.",
+      "no_chargers": "V tomto účtu není žádná nabíječka CS ONE Gen 2.",
+      "unknown": "Něco se nepovedlo. Podrobnosti najdete v protokolu Home Assistantu."
+    },
+    "abort": {
+      "already_configured": "Tento účet už je nastavený.",
+      "reauth_successful": "Přihlášení bylo obnoveno.",
+      "reconfigure_successful": "Přihlašovací údaje jsou změněné."
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "session": {
+        "name": "Nabíjení"
+      },
+      "error_critical": {
+        "name": "Závažná chyba"
+      },
+      "error_recoverable": {
+        "name": "Přechodná chyba"
+      },
+      "cloud": {
+        "name": "Připojení ke cloudu"
+      },
+      "live_data": {
+        "name": "Data v reálném čase"
+      }
+    },
+    "sensor": {
+      "phase": {
+        "name": "Fáze",
+        "state": {
+          "idle": "Nenabíjí",
+          "starting": "Spouští se",
+          "bulk": "Hlavní nabíjení",
+          "absorption": "Absorpce",
+          "float": "Udržování"
+        }
+      },
+      "program": {
+        "name": "Program",
+        "state": {
+          "apto": "APTO",
+          "recond": "RECOND",
+          "supply": "SUPPLY",
+          "wake_up": "WAKE UP"
+        }
+      },
+      "time_remaining": {
+        "name": "Zbývající čas (hodnota z cloudu)"
+      },
+      "state_code": {
+        "name": "Kód stavu"
+      },
+      "last_reading": {
+        "name": "Poslední data"
+      },
+      "connector_status": {
+        "name": "Stav konektoru"
+      },
+      "charge_history": {
+        "name": "Dodaný náboj za 30 dní",
+        "state_attributes": {
+          "charges": {
+            "name": "Nabíjení"
+          }
+        }
+      },
+      "session_charge": {
+        "name": "Dobito při tomto nabíjení"
+      }
+    }
+  },
+  "exceptions": {
+    "invalid_auth": {
+      "message": "CTEK nepřijal e-mail nebo heslo."
+    },
+    "invalid_client_key": {
+      "message": "CTEK nepřijal klíč aplikace. Možná se změnil."
+    },
+    "cannot_connect": {
+      "message": "Cloud CTEK není dostupný. Zkuste to později."
+    },
+    "unexpected_response": {
+      "message": "Cloud CTEK poslal neočekávanou odpověď. Služba se možná změnila."
+    }
+  }
+}

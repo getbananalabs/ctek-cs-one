@@ -1,0 +1,13 @@
+{
+  "domain": "ctek_cs_one",
+  "name": "CTEK CS ONE (unofficial)",
+  "codeowners": ["@getbananalabs"],
+  "config_flow": true,
+  "documentation": "https://github.com/getbananalabs/ctek-cs-one",
+  "integration_type": "hub",
+  "iot_class": "cloud_push",
+  "issue_tracker": "https://github.com/getbananalabs/ctek-cs-one/issues",
+  "loggers": ["custom_components.ctek_cs_one"],
+  "requirements": [],
+  "version": "0.1.0"
+}

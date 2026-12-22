@@ -1,0 +1,34 @@
+"""Constants for the CTEK CS ONE integration."""
+
+from datetime import timedelta
+from typing import Final
+
+DOMAIN: Final = "ctek_cs_one"
+
+CONF_PASSWORD_HASH: Final = "password_hash"  # noqa: S105
+
+# The device list carries the online flag, so it is polled on its own schedule
+# no matter how many live messages arrive in the meantime.
+DEVICE_POLL_INTERVAL: Final = timedelta(minutes=5)
+HISTORY_POLL_INTERVAL: Final = timedelta(hours=1)
+HISTORY_WINDOW: Final = timedelta(days=30)
+
+# A stream can go quiet while the connection stays open. Only a new connection
+# brings it back.
+STREAM_SILENCE_ACTIVE: Final = 60.0
+STREAM_SILENCE_IDLE: Final = 600.0
+STREAM_BACKOFF_MIN: Final = 5.0
+STREAM_BACKOFF_MAX: Final = 300.0
+
+# Age after which the last reading is no longer presented as current.
+STALE_ACTIVE: Final = timedelta(minutes=5)
+STALE_IDLE: Final = timedelta(minutes=25)
+# A live message this recent outweighs an "offline" flag in the device list.
+LIVE_PROOF: Final = timedelta(minutes=1)
+# A reading from further in the future has a wrong time.
+CLOCK_TOLERANCE: Final = timedelta(minutes=5)
+
+HISTORY_LIMIT: Final = 500
+
+# A single incomplete device list must not delete a device.
+POLLS_BEFORE_REMOVAL: Final = 3
