@@ -202,11 +202,39 @@
           "confirmed": {
             "name": "Potvrzeno"
           },
+          "started": {
+            "name": "Začátek"
+          },
+          "ended": {
+            "name": "Konec"
+          },
           "minutes": {
             "name": "Minuty"
           },
           "amp_hours": {
             "name": "Dodaný náboj"
+          },
+          "kilowatt_hours": {
+            "name": "Dodaná energie"
+          },
+          "energy_estimated": {
+            "name": "Odhadnutá energie"
+          },
+          "connect_voltage": {
+            "name": "Napětí při připojení"
+          },
+          "disconnect_voltage": {
+            "name": "Napětí při odpojení"
+          },
+          "top_phase": {
+            "name": "Nejvyšší dosažená fáze",
+            "state": {
+              "idle": "Nenabíjí",
+              "starting": "Spouští se",
+              "bulk": "Hlavní nabíjení",
+              "absorption": "Absorpce",
+              "float": "Udržování"
+            }
           },
           "discarded": {
             "name": "Vyřazeno"

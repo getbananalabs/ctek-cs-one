@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import Awaitable, Callable, Generator
+import contextlib
 from datetime import UTC, datetime, timedelta
 import json
 import logging
@@ -105,7 +106,14 @@ async def test_entities(hass: HomeAssistant, cloud: FakeCloud, setup: Setup) -> 
     assert value(hass, "firmware", "update") == "off"
     history = hass.states.get("sensor.test_charger_charge_delivered_in_30_days")
     assert history is not None
-    assert len(history.attributes["charges"]) == 1
+    # Without vehicles, the list is the cloud history as in release 0.1.0.
+    assert history.attributes["charges"] == [
+        {
+            "ended": now.replace(tzinfo=UTC).isoformat(),
+            "minutes": 95,
+            "amp_hours": 6.25,
+        }
+    ]
 
 
 async def test_transition_at_14_volts(
@@ -471,7 +479,9 @@ async def test_repeated_messages_do_not_keep_the_stream(
 
     async def repeat() -> None:
         while cloud.socket_count < 2:
-            await cloud.sockets[0].send_json(repeated)
+            # The integration may close the socket while a message is on its way.
+            with contextlib.suppress(ConnectionResetError):
+                await cloud.sockets[0].send_json(repeated)
             await asyncio.sleep(0.05)
 
     async with asyncio.timeout(3):

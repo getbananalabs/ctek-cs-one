@@ -4,6 +4,10 @@ A session runs from connecting a battery until it is disconnected. When it start
 its vehicle is guessed: the vehicle chosen in advance, otherwise the vehicle of the
 previous session. A guess stays unconfirmed until a person confirms it. Vehicles are
 referred to by stable IDs, so renaming a vehicle keeps its history.
+
+Each session also keeps facts that a dashboard needs long after the recorder has
+dropped the readings: the battery voltage when it was connected and when it was
+disconnected, the energy delivered and the furthest charging phase.
 """
 
 from collections.abc import Iterable, Mapping, Sequence
@@ -15,7 +19,8 @@ from typing import Any, Final
 from homeassistant.util.ulid import ulid_now
 
 from .api import CODE_OFFLINE, ChargeRecord, ChargerState
-from .meter import MAX_GAP
+from .meter import MAX_GAP, valid_voltage
+from .phase import Phase
 
 # Only a recent message starts a session.
 START_MAX_AGE: Final = timedelta(minutes=5)
@@ -32,6 +37,38 @@ STALE_AFTER: Final = timedelta(days=1)
 # How often the time of the latest message of a running session is saved.
 CHECKPOINT: Final = timedelta(minutes=10)
 SESSION_LIMIT: Final = 500
+# The resting voltage of the battery is the lowest one this soon after connecting,
+# before the charger lifts it.
+CONNECT_WINDOW: Final = timedelta(minutes=2)
+# A reading under charge is not the resting voltage. The battery check right
+# after connecting draws almost no current. An unknown phase says nothing.
+CONNECT_MAX_CURRENT: Final = 0.5
+CONNECT_PHASES: Final = (Phase.IDLE, Phase.STARTING)
+# Average voltage of a charge, for the energy of a charge that was not measured.
+NOMINAL_VOLTAGE: Final = 13.6
+# A measured energy is scaled to the cloud figure only when the measurement is
+# large enough and agrees with it, and its average voltage is plausible.
+SCALE_MIN_CHARGE: Final = 0.1
+SCALE_MIN_RATIO: Final = 0.5
+SCALE_MAX_RATIO: Final = 2.0
+AVERAGE_MIN_VOLTAGE: Final = 10.0
+AVERAGE_MAX_VOLTAGE: Final = 16.0
+# The phases in the order a charge goes through them.
+PHASE_ORDER: Final = (
+    Phase.IDLE,
+    Phase.STARTING,
+    Phase.BULK,
+    Phase.ABSORPTION,
+    Phase.FLOAT,
+)
+# Fields that saved data of minor version 1 (release 0.2.0) does not have.
+FACTS: Final = (
+    "kilowatt_hours",
+    "energy_estimated",
+    "connect_voltage",
+    "disconnect_voltage",
+    "top_phase",
+)
 
 
 class SessionEventType(StrEnum):
@@ -74,6 +111,15 @@ class Session:
     # Whether the charger was seen idle right before, so that started is the real
     # start. After Home Assistant starts in the middle of a charge, it is later.
     start_seen: bool = False
+    # Energy in kWh. Estimated when it does not rest on measured voltages.
+    kilowatt_hours: float | None = None
+    energy_estimated: bool | None = None
+    # Lowest voltage within CONNECT_WINDOW of a start that was seen, and the last
+    # voltage before an end that was seen. While the session runs, the latest one.
+    connect_voltage: float | None = None
+    disconnect_voltage: float | None = None
+    # Furthest phase seen. A charge that reached float is complete.
+    top_phase: Phase | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -132,8 +178,17 @@ class SessionBook:
         state: ChargerState,
         amp_hours: float | None,
         now: datetime,
+        *,
+        kilowatt_hours: float | None = None,
+        phase: Phase | None = None,
+        start_seen: bool | None = None,
     ) -> SessionEvent | None:
-        """Process a live message. Return the event it causes, if any."""
+        """Process a live message. Return the event it causes, if any.
+
+        The totals and the phase are those of the meter and the phase tracker
+        after this message. start_seen tells whether the meter saw the charger go
+        from idle to charging; without it, a known total stands for that.
+        """
         if state.code == CODE_OFFLINE or state.session_active is None:
             # The charger may go on charging. Only a clear answer counts.
             return None
@@ -143,14 +198,21 @@ class SessionBook:
         if not state.session_active:
             if running is None:
                 return None
-            return self._end(running, max(at, running.last_seen), amp_hours)
+            return self._end(
+                running, max(at, running.last_seen), amp_hours, kilowatt_hours
+            )
         if running is None:
             # After a reconnect the service repeats the last message.
             if now - at > START_MAX_AGE:
                 return None
             # The meter counts from zero only when it has seen the start.
-            return self._start(charger, at, start_seen=amp_hours is not None)
-        self._continue(running, at)
+            if start_seen is None:
+                start_seen = amp_hours is not None
+            session = self._start(charger, at, start_seen=start_seen)
+            self._record(session, state, at, phase)
+            return SessionEvent(SessionEventType.STARTED, replace(session))
+        if self._continue(running, at):
+            self._record(running, state, at, phase)
         return None
 
     def choose(self, charger: str, vehicle: str) -> None:
@@ -235,6 +297,13 @@ class SessionBook:
                 # to its end.
                 session.ended = best.ended
                 session.ended_before = None
+            cloud_start = best.ended - timedelta(minutes=best.minutes)
+            if not session.start_seen and cloud_start < session.started:
+                # Home Assistant joined a charge that had started before.
+                session.started = cloud_start
+            session.kilowatt_hours, session.energy_estimated = _cloud_energy(
+                session, best.amp_hours
+            )
             session.amp_hours = best.amp_hours
             session.minutes = best.minutes
             session.source = Source.CLOUD
@@ -269,7 +338,7 @@ class SessionBook:
             "preselected": dict(self.preselected),
         }
 
-    def _start(self, charger: str, at: datetime, start_seen: bool) -> SessionEvent:
+    def _start(self, charger: str, at: datetime, start_seen: bool) -> Session:
         vehicle = self.preselected.pop(charger, None)
         preselected = vehicle is not None
         if vehicle is None:
@@ -287,11 +356,12 @@ class SessionBook:
         self.sessions.append(session)
         del self.sessions[:-SESSION_LIMIT]
         self.changed = True
-        return SessionEvent(SessionEventType.STARTED, replace(session))
+        return session
 
-    def _continue(self, session: Session, at: datetime) -> None:
+    def _continue(self, session: Session, at: datetime) -> bool:
+        """Follow a running session. Return False for a repeated message."""
         if at <= session.last_seen:
-            return
+            return False
         if (
             session.confirmed
             and len(self.vehicles) > 1
@@ -305,9 +375,44 @@ class SessionBook:
         if at - checkpoint >= CHECKPOINT:
             self._checkpoints[session.session_id] = at
             self.changed = True
+        return True
+
+    def _record(
+        self, session: Session, state: ChargerState, at: datetime, phase: Phase | None
+    ) -> None:
+        """Keep the voltages and the phase of a message of a running session.
+
+        The voltage at the end changes with every message and is saved with the
+        checkpoints. The rest changes a few times per session and is saved at once.
+        """
+        if (voltage := valid_voltage(state.voltage)) is not None:
+            session.disconnect_voltage = voltage
+            resting = phase in CONNECT_PHASES or (
+                state.current is not None and state.current < CONNECT_MAX_CURRENT
+            )
+            if (
+                session.start_seen
+                and resting
+                and at - session.started <= CONNECT_WINDOW
+                and (
+                    session.connect_voltage is None or voltage < session.connect_voltage
+                )
+            ):
+                session.connect_voltage = voltage
+                self.changed = True
+        if phase is not None and (
+            session.top_phase is None
+            or PHASE_ORDER.index(phase) > PHASE_ORDER.index(session.top_phase)
+        ):
+            session.top_phase = phase
+            self.changed = True
 
     def _end(
-        self, session: Session, at: datetime, amp_hours: float | None
+        self,
+        session: Session,
+        at: datetime,
+        amp_hours: float | None,
+        kilowatt_hours: float | None,
     ) -> SessionEvent:
         if at - session.last_seen > MAX_GAP:
             # The session ended somewhere in the gap, and the meter has only seen
@@ -316,9 +421,13 @@ class SessionBook:
             return SessionEvent(SessionEventType.ENDED, replace(session))
         session.ended = at
         session.minutes = int((at - session.started).total_seconds() // 60)
+        # Kept unrounded, so that the cloud figure can scale the energy exactly.
         if amp_hours is not None:
-            session.amp_hours = round(amp_hours, 3)
+            session.amp_hours = amp_hours
             session.source = Source.MEASURED
+        if kilowatt_hours is not None:
+            session.kilowatt_hours = kilowatt_hours
+            session.energy_estimated = False
         self._checkpoints.pop(session.session_id, None)
         self.changed = True
         if at - session.started >= BLIP_DURATION or (amp_hours or 0) >= BLIP_CHARGE:
@@ -336,6 +445,10 @@ class SessionBook:
         session.minutes = None
         session.amp_hours = None
         session.source = None
+        session.kilowatt_hours = None
+        session.energy_estimated = None
+        # The last voltage seen came before the gap, not before the end.
+        session.disconnect_voltage = None
         self._checkpoints.pop(session.session_id, None)
         self.changed = True
 
@@ -406,7 +519,46 @@ def _dump(session: Session) -> dict[str, Any]:
         "cloud_ended": _iso(session.cloud_ended),
         "ended_before": _iso(session.ended_before),
         "start_seen": session.start_seen,
+        "kilowatt_hours": session.kilowatt_hours,
+        "energy_estimated": session.energy_estimated,
+        "connect_voltage": session.connect_voltage,
+        "disconnect_voltage": session.disconnect_voltage,
+        "top_phase": session.top_phase,
     }
+
+
+def describe(session: Session) -> dict[str, Any]:
+    """Return a charge as dashboards and automations see it."""
+    return {
+        "session_id": session.session_id,
+        "started": session.started.isoformat(),
+        "ended": _iso(session.ended),
+        "minutes": session.minutes,
+        "amp_hours": _round(session.amp_hours, 3),
+        "kilowatt_hours": _round(session.kilowatt_hours, 4),
+        "energy_estimated": session.energy_estimated,
+        "connect_voltage": _round(session.connect_voltage, 3),
+        "disconnect_voltage": _round(session.disconnect_voltage, 3),
+        "top_phase": None if session.top_phase is None else session.top_phase.value,
+        "confirmed": session.confirmed,
+    }
+
+
+def migrate(data: object, old_minor_version: int) -> dict[str, Any]:
+    """Bring saved data of an older minor version up to date.
+
+    Release 0.2.0 saved minor version 1, without the facts of a charge. They stay
+    unknown for those charges. Data that is not an object holds no sessions.
+    """
+    if not isinstance(data, dict):
+        return {}
+    if old_minor_version < 2:
+        sessions = data.get("sessions")
+        for raw in sessions if isinstance(sessions, list) else ():
+            if isinstance(raw, dict):
+                for key in FACTS:
+                    raw.setdefault(key, None)
+    return data
 
 
 def _parse(raw: Any) -> Session | None:
@@ -430,6 +582,11 @@ def _parse(raw: Any) -> Session | None:
             cloud_ended=_time(raw.get("cloud_ended")),
             ended_before=_time(raw.get("ended_before")),
             start_seen=raw.get("start_seen") is True,
+            kilowatt_hours=_float(raw.get("kilowatt_hours")),
+            energy_estimated=_bool(raw.get("energy_estimated")),
+            connect_voltage=valid_voltage(_float(raw.get("connect_voltage"))),
+            disconnect_voltage=valid_voltage(_float(raw.get("disconnect_voltage"))),
+            top_phase=_phase(raw.get("top_phase")),
         )
     except KeyError, TypeError, ValueError:
         return None
@@ -499,6 +656,39 @@ def _float(value: Any) -> float | None:
     if value is None or isinstance(value, bool):
         return None
     return float(value)
+
+
+def _cloud_energy(session: Session, amp_hours: float) -> tuple[float, bool]:
+    """Return the energy of a charge whose charge the cloud history replaces.
+
+    A measured energy is scaled to the cloud figure, which keeps the measured
+    average voltage. Otherwise the nominal voltage gives an estimate.
+    """
+    measured = session.amp_hours if session.source is Source.MEASURED else None
+    if (
+        session.kilowatt_hours is not None
+        and session.energy_estimated is False
+        and measured is not None
+        and measured >= SCALE_MIN_CHARGE
+        and SCALE_MIN_RATIO <= amp_hours / measured <= SCALE_MAX_RATIO
+    ):
+        average = session.kilowatt_hours * 1000 / measured
+        if AVERAGE_MIN_VOLTAGE <= average <= AVERAGE_MAX_VOLTAGE:
+            return amp_hours * average / 1000, False
+    return amp_hours * NOMINAL_VOLTAGE / 1000, True
+
+
+def _round(value: float | None, digits: int) -> float | None:
+    return None if value is None else round(value, digits)
+
+
+def _bool(value: Any) -> bool | None:
+    return value if isinstance(value, bool) else None
+
+
+def _phase(value: Any) -> Phase | None:
+    """Return a saved phase. An unknown one is not a reason to drop the session."""
+    return Phase(value) if value in PHASE_ORDER else None
 
 
 def _int(value: Any) -> int | None:

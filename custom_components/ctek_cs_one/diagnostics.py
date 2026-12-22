@@ -1,5 +1,6 @@
 """Diagnostics for the CTEK CS ONE integration."""
 
+from collections import Counter
 from typing import Any
 
 from homeassistant.core import HomeAssistant
@@ -35,6 +36,18 @@ def _sessions(book: SessionBook, device_id: str) -> dict[str, Any]:
         "confirmed": sum(session.confirmed for session in sessions),
         "from_cloud": sum(session.source is Source.CLOUD for session in sessions),
         "end_unknown": sum(session.ended_before is not None for session in sessions),
+        "energy_measured": sum(
+            session.energy_estimated is False for session in sessions
+        ),
+        "energy_estimated": sum(
+            session.energy_estimated is True for session in sessions
+        ),
+        "connect_voltage_known": sum(
+            session.connect_voltage is not None for session in sessions
+        ),
+        "top_phase": dict(
+            Counter(str(session.top_phase) for session in sessions if session.top_phase)
+        ),
         "preselected": device_id in book.preselected,
         "running": running
         and {
@@ -42,6 +55,9 @@ def _sessions(book: SessionBook, device_id: str) -> dict[str, Any]:
             "last_seen": running.last_seen.isoformat(),
             "confirmed": running.confirmed,
             "vehicle_known": running.vehicle in book.vehicles,
+            "start_seen": running.start_seen,
+            "connect_voltage": running.connect_voltage,
+            "top_phase": running.top_phase,
         },
     }
 

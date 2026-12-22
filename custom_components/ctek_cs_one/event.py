@@ -9,7 +9,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from .const import ATTR_CONFIRMED, ATTR_DISCARDED, ATTR_SESSION_ID, ATTR_VEHICLE
 from .coordinator import CtekConfigEntry
 from .entity import CtekChargerVehicleEntity, add_charger_entities
-from .sessions import SessionEvent, SessionEventType
+from .sessions import SessionEvent, SessionEventType, describe
 
 PARALLEL_UPDATES = 0
 
@@ -56,10 +56,10 @@ class CtekChargeEvents(CtekChargerVehicleEntity, EventEntity):
             ATTR_SESSION_ID: session.session_id,
             ATTR_VEHICLE: self.vehicle_name(session.vehicle),
             ATTR_CONFIRMED: session.confirmed,
+            "started": session.started.isoformat(),
         }
         if event.event_type is SessionEventType.ENDED:
-            attributes["minutes"] = session.minutes
-            attributes["amp_hours"] = session.amp_hours
+            attributes |= describe(session)
             # A discarded charge was too short to keep. Its ID leads nowhere.
             attributes[ATTR_DISCARDED] = event.discarded
         self._trigger_event(event.event_type, attributes)

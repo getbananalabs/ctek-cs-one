@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.3.0
+
+Facts of each charge, kept in Home Assistant, so that a dashboard does not have to work them out from the recorder.
+
+- Each charge keeps the energy delivered in kWh, the battery voltage when connected and when disconnected, and the furthest phase it reached
+- The energy is measured as voltage times current. When the CTEK history replaces the charge, a measured energy that agrees with it is scaled to it. Otherwise it is estimated at 13.6 V, and `energy_estimated` says so
+- The charges of a vehicle and the `session_ended` event carry these facts. Both charge events carry the start of the charge
+- With vehicles, each charge of a charger also has its charge ID, vehicle and facts
+- The energy of a running charge survives a restart like its charge
+- With vehicles, each `charges` attribute lists the latest 100 charges
+- Charges recorded by 0.2.0 keep their figures and have no voltages or phase. Their energy stays unknown unless the CTEK history replaces their charge later, then as an estimate. The saved data moves to a new minor version, which 0.2.0 can still read
+- The CTEK history gives the start of a charge that Home Assistant joined while it was running
+- Without vehicles nothing changes
+
 ## 0.2.0
 
 Vehicles. One charger can be moved between several vehicles.

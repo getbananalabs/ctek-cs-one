@@ -6,13 +6,19 @@ import json
 import pytest
 
 from custom_components.ctek_cs_one.api import ChargeRecord, ChargerState, parse_state
+from custom_components.ctek_cs_one.meter import ChargeMeter
+from custom_components.ctek_cs_one.phase import Phase
 from custom_components.ctek_cs_one.sessions import (
+    FACTS,
     SESSION_LIMIT,
     STALE_AFTER,
+    Session,
     SessionBook,
     SessionEventType,
     Source,
     UnknownSessionError,
+    describe,
+    migrate,
 )
 
 from .fake_cloud import idle_state, state
@@ -142,7 +148,9 @@ def test_end_records_the_charge(book: SessionBook) -> None:
     session = event.session
     assert session.ended == at(95.5)
     assert session.minutes == 95
-    assert session.amp_hours == 6.123
+    # Kept exactly, and rounded where people see it.
+    assert session.amp_hours == 6.12345
+    assert describe(session)["amp_hours"] == 6.123
     assert session.source is Source.MEASURED
     assert book.running(CHARGER) is None
     assert book.ended_sessions(FAMILY, START) == [book.sessions[0]]
@@ -533,3 +541,324 @@ def test_start_not_seen_takes_the_whole_charge(book: SessionBook) -> None:
     book.observe(CHARGER, idle(240), None, at(240))
     book.reconcile(CHARGER, [ChargeRecord(at(240.5), 200, 12.0)])
     assert book.sessions[0].amp_hours == 12.0
+
+
+def volts(minutes: float, voltage: float | None) -> ChargerState:
+    return parsed(
+        state(
+            timestamp=at(minutes).isoformat(),
+            sampled_voltage=None if voltage is None else voltage * 1000,
+        )
+    )
+
+
+def running(book: SessionBook) -> Session:
+    session = book.running(CHARGER)
+    assert session is not None
+    return session
+
+
+def test_voltages_when_connected_and_disconnected(book: SessionBook) -> None:
+    # The meter has seen the start, so the first voltages are the battery's.
+    checking = Phase.STARTING
+    book.observe(CHARGER, volts(0, 12.6), 0.0, at(0), phase=checking)
+    assert running(book).connect_voltage == 12.6
+    book.changed = False
+    for minutes, voltage in ((0.5, 12.4), (1, 0.0), (1.5, None), (2, 12.9)):
+        book.observe(CHARGER, volts(minutes, voltage), 0.1, at(minutes), phase=checking)
+    assert running(book).connect_voltage == 12.4
+    assert book.changed
+    # After two minutes the charger has lifted the voltage, and a lower reading
+    # no longer counts.
+    book.changed = False
+    book.observe(CHARGER, volts(2.5, 12.0), 0.2, at(2.5), phase=checking)
+    book.observe(CHARGER, volts(60, 14.1), 5.0, at(60))
+    session = running(book)
+    assert (session.connect_voltage, session.disconnect_voltage) == (12.4, 14.1)
+    # The voltage at the end changes often and is saved with the checkpoints.
+    assert book.changed
+    book.changed = False
+    book.observe(CHARGER, volts(62, 14.2), 5.0, at(62))
+    assert not book.changed
+    event = book.observe(CHARGER, idle(63), 5.1, at(63))
+    assert event is not None
+    assert (event.session.connect_voltage, event.session.disconnect_voltage) == (
+        12.4,
+        14.2,
+    )
+
+
+def test_no_voltage_when_connected_without_the_start(book: SessionBook) -> None:
+    # Home Assistant started in the middle of a charge.
+    book.observe(CHARGER, volts(0, 13.9), None, at(0))
+    book.observe(CHARGER, volts(1, 13.8), None, at(1))
+    session = running(book)
+    assert (session.connect_voltage, session.disconnect_voltage) == (None, 13.8)
+
+
+def test_top_phase(book: SessionBook) -> None:
+    book.observe(CHARGER, active(0), 0.0, at(0), phase=Phase.STARTING)
+    assert running(book).top_phase is Phase.STARTING
+    book.changed = False
+    steps = (
+        (0.5, None),
+        (1, Phase.BULK),
+        (2, Phase.ABSORPTION),
+        (3, Phase.BULK),
+        (4, Phase.FLOAT),
+        (5, Phase.IDLE),
+    )
+    seen = []
+    for minutes, phase in steps:
+        book.observe(CHARGER, active(minutes), 0.1, at(minutes), phase=phase)
+        seen.append(running(book).top_phase)
+    assert seen == [
+        Phase.STARTING,
+        Phase.BULK,
+        Phase.ABSORPTION,
+        Phase.ABSORPTION,
+        Phase.FLOAT,
+        Phase.FLOAT,
+    ]
+    assert book.changed
+    # A repeated message changes nothing.
+    book.changed = False
+    book.observe(CHARGER, active(5), 0.1, at(6), phase=Phase.FLOAT)
+    assert not book.changed
+    event = book.observe(CHARGER, idle(10), 1.0, at(10), phase=Phase.IDLE)
+    assert event is not None
+    assert event.session.top_phase is Phase.FLOAT
+
+
+def test_energy_at_the_end(book: SessionBook) -> None:
+    book.observe(CHARGER, active(0), 0.0, at(0), kilowatt_hours=0.0)
+    follow(book, 0, 60)
+    event = book.observe(CHARGER, idle(60), 4.0, at(60), kilowatt_hours=0.054321)
+    assert event is not None
+    assert (event.session.kilowatt_hours, event.session.energy_estimated) == (
+        0.054321,
+        False,
+    )
+    assert describe(event.session)["kilowatt_hours"] == 0.0543
+
+
+def test_end_after_a_gap_keeps_what_was_seen(book: SessionBook) -> None:
+    book.observe(CHARGER, volts(0, 12.5), 0.0, at(0), phase=Phase.STARTING)
+    book.observe(CHARGER, volts(15, 13.5), 1.0, at(15), phase=Phase.BULK)
+    event = book.observe(CHARGER, idle(100), None, at(100), kilowatt_hours=None)
+    assert event is not None
+    session = event.session
+    assert session.ended_before == at(100)
+    assert (session.kilowatt_hours, session.energy_estimated) == (None, None)
+    # The last voltage came before the gap, not before the end.
+    assert session.disconnect_voltage is None
+    assert (session.connect_voltage, session.top_phase) == (12.5, Phase.BULK)
+
+
+def end_measured(
+    book: SessionBook, start: float, end: float, amp_hours: float, energy: float | None
+) -> str:
+    event = book.observe(CHARGER, active(start), 0.0, at(start), kilowatt_hours=0.0)
+    assert event is not None
+    follow(book, start, end)
+    book.observe(CHARGER, idle(end), amp_hours, at(end), kilowatt_hours=energy)
+    return event.session.session_id
+
+
+def test_cloud_history_scales_the_energy(book: SessionBook) -> None:
+    scaled = end_measured(book, 0, 60, 4.0, 0.054)
+    without_energy = end_measured(book, 100, 160, 4.0, None)
+    almost_nothing = end_measured(book, 200, 260, 0.005, 0.0001)
+    # The end of this one was not seen.
+    book.observe(CHARGER, active(300), 0.0, at(300))
+    book.observe(CHARGER, idle(400), None, at(400))
+    gap = book.sessions[-1].session_id
+    book.reconcile(
+        CHARGER,
+        [
+            ChargeRecord(at(61), 61, 4.2),
+            ChargeRecord(at(161), 61, 5.0),
+            ChargeRecord(at(261), 61, 0.5),
+            ChargeRecord(at(350), 50, 6.0),
+        ],
+    )
+    sessions = {session.session_id: session for session in book.sessions}
+    # The measured average voltage stays: 0.054 kWh / 4.0 Ah * 4.2 Ah.
+    assert sessions[scaled].kilowatt_hours == pytest.approx(0.0567)
+    assert sessions[scaled].energy_estimated is False
+    # Otherwise the energy is estimated at 13.6 V.
+    for session_id, amp_hours in (
+        (without_energy, 5.0),
+        (almost_nothing, 0.5),
+        (gap, 6.0),
+    ):
+        session = sessions[session_id]
+        assert session.kilowatt_hours == pytest.approx(amp_hours * 13.6 / 1000)
+        assert session.energy_estimated is True
+
+
+def test_facts_are_saved(book: SessionBook) -> None:
+    book.observe(CHARGER, volts(0, 12.4), 0.0, at(0), phase=Phase.STARTING)
+    book.observe(CHARGER, volts(30, 14.1), 3.0, at(30), phase=Phase.ABSORPTION)
+    book.observe(CHARGER, idle(31), 3.0, at(31), kilowatt_hours=0.04)
+    data = json.loads(json.dumps(book.as_dict()))
+    assert {key: data["sessions"][0][key] for key in FACTS} == {
+        "kilowatt_hours": 0.04,
+        "energy_estimated": False,
+        "connect_voltage": 12.4,
+        "disconnect_voltage": 14.1,
+        "top_phase": "absorption",
+    }
+    loaded = SessionBook([FAMILY], data)
+    assert loaded.sessions == book.sessions
+    assert loaded.sessions[0].top_phase is Phase.ABSORPTION
+
+
+def test_damaged_facts_do_not_drop_the_charge() -> None:
+    raw = {
+        "id": "x",
+        "charger": CHARGER,
+        "started": START.isoformat(),
+        "kilowatt_hours": None,
+        "energy_estimated": "yes",
+        "connect_voltage": 0,
+        "disconnect_voltage": None,
+        "top_phase": "turbo",
+    }
+    (session,) = SessionBook([FAMILY], {"sessions": [raw]}).sessions
+    assert session.energy_estimated is None
+    assert session.connect_voltage is None
+    assert session.top_phase is None
+
+
+def test_migration_from_release_0_2_0() -> None:
+    old = {"id": "x", "charger": CHARGER, "started": START.isoformat()}
+    data = {"sessions": [dict(old), "nonsense"], "preselected": {}}
+    migrated = migrate(data, 1)
+    assert migrated["sessions"][0] == {**old, **dict.fromkeys(FACTS)}
+    assert migrated["sessions"][1] == "nonsense"
+    assert migrate({"sessions": "nonsense"}, 1) == {"sessions": "nonsense"}
+    # Data that is not an object holds no sessions.
+    assert migrate(["nonsense"], 1) == {}
+    # Data of the current version is left alone.
+    assert migrate({"sessions": [dict(old)]}, 2) == {"sessions": [old]}
+    (session,) = SessionBook([FAMILY], migrated).sessions
+    assert session.kilowatt_hours is None
+    assert session.top_phase is None
+
+
+def amps(minutes: float, voltage: float, current: float) -> ChargerState:
+    return parsed(
+        state(
+            timestamp=at(minutes).isoformat(),
+            sampled_voltage=voltage * 1000,
+            sampled_current=current * 1000,
+        )
+    )
+
+
+def test_voltage_under_charge_is_not_the_resting_one(book: SessionBook) -> None:
+    book.observe(CHARGER, amps(0, 12.9, 7.0), 0.0, at(0), phase=Phase.BULK)
+    assert running(book).connect_voltage is None
+    # The battery check draws almost no current, whatever the phase says.
+    book.observe(CHARGER, amps(0.5, 12.6, 0.2), 0.1, at(0.5), phase=Phase.BULK)
+    book.observe(CHARGER, amps(1, 12.5, 0.0), 0.1, at(1), phase=Phase.STARTING)
+    book.observe(CHARGER, amps(1.5, 12.3, 7.0), 0.2, at(1.5), phase=Phase.BULK)
+    # An unknown phase says nothing about the current.
+    book.observe(CHARGER, amps(1.7, 12.2, 7.0), 0.2, at(1.7))
+    book.observe(CHARGER, without_current(1.9, 12.1), 0.2, at(1.9))
+    assert running(book).connect_voltage == 12.5
+
+
+def test_start_seen_comes_from_the_meter(book: SessionBook) -> None:
+    # After a restart the meter continues a total, but it did not see the start.
+    book.observe(CHARGER, amps(0, 14.3, 0.3), 25.0, at(0), start_seen=False)
+    session = running(book)
+    assert session.start_seen is False
+    assert session.connect_voltage is None
+
+
+def test_cloud_tells_the_start_that_was_not_seen(book: SessionBook) -> None:
+    book.observe(CHARGER, active(100), 20.0, at(100), start_seen=False)
+    follow(book, 100, 120)
+    book.observe(CHARGER, idle(120), 22.0, at(120))
+    book.observe(CHARGER, active(200), 0.0, at(200), start_seen=True)
+    follow(book, 200, 260)
+    book.observe(CHARGER, idle(260), 5.0, at(260))
+    book.reconcile(
+        CHARGER, [ChargeRecord(at(121), 121, 23.0), ChargeRecord(at(261), 60, 5.1)]
+    )
+    joined, seen = book.sessions
+    assert (joined.started, joined.amp_hours) == (at(0), 23.0)
+    # A start that Home Assistant saw stays.
+    assert (seen.started, seen.amp_hours) == (at(200), 5.1)
+
+
+@pytest.mark.parametrize(
+    ("measured", "energy", "cloud"),
+    [
+        # Too little to measure an average voltage.
+        (0.05, 0.0007, 0.06),
+        # The measurement and the cloud do not describe the same charge.
+        (2.0, 0.026, 4.5),
+        (2.0, 0.026, 0.9),
+        # An average of 20 V is not a charge of a 12 V battery.
+        (2.0, 0.04, 2.1),
+    ],
+)
+def test_energy_is_scaled_only_when_plausible(
+    book: SessionBook, measured: float, energy: float, cloud: float
+) -> None:
+    end_measured(book, 0, 60, measured, energy)
+    book.reconcile(CHARGER, [ChargeRecord(at(60), 60, cloud)])
+    (session,) = book.sessions
+    assert session.kilowatt_hours == pytest.approx(cloud * 13.6 / 1000)
+    assert session.energy_estimated is True
+
+
+def test_energy_is_scaled_from_exact_figures(book: SessionBook) -> None:
+    end_measured(book, 0, 60, 0.12345, 0.0016049)
+    book.reconcile(CHARGER, [ChargeRecord(at(60), 60, 0.2)])
+    (session,) = book.sessions
+    assert session.kilowatt_hours == pytest.approx(0.0016049 / 0.12345 * 0.2)
+    assert session.energy_estimated is False
+
+
+def without_current(minutes: float, voltage: float) -> ChargerState:
+    return parsed(
+        state(
+            timestamp=at(minutes).isoformat(),
+            sampled_voltage=voltage * 1000,
+            sampled_current=None,
+        )
+    )
+
+
+def test_old_message_and_a_gap_are_not_a_seen_start(book: SessionBook) -> None:
+    meter = ChargeMeter()
+
+    def send(message: ChargerState, now: datetime) -> None:
+        meter.update(message)
+        book.observe(
+            CHARGER,
+            message,
+            meter.amp_hours,
+            now,
+            kilowatt_hours=meter.kilowatt_hours,
+            start_seen=meter.start_seen and meter.amp_hours is not None,
+        )
+
+    send(idle(0), at(0))
+    # A repeated message 40 minutes old starts no session, and the next one
+    # comes after a gap, so the meter has not seen this charge start.
+    send(amps(80, 14.3, 2.0), at(120))
+    assert book.running(CHARGER) is None
+    send(amps(120, 14.3, 2.0), at(120))
+    session = running(book)
+    assert session.start_seen is False
+    assert (meter.start_seen, meter.amp_hours) == (False, None)
+    follow(book, 120, 150)
+    book.observe(CHARGER, idle(151), None, at(151))
+    # So the cloud record that started before is the charge's own.
+    book.reconcile(CHARGER, [ChargeRecord(at(151), 75, 3.0)])
+    assert (session.amp_hours, session.started) == (3.0, at(76))

@@ -44,6 +44,10 @@ VEHICLE_KEYS: Final = (
     "confirm_vehicle",
 )
 SESSIONS_STORAGE_VERSION: Final = 1
+# Minor version 2 (release 0.3.0) adds energy, voltages and the top phase.
+SESSIONS_STORAGE_MINOR_VERSION: Final = 2
+# Charges listed in one attribute, so that a state stays small.
+CHARGES_LIMIT: Final = 100
 SESSIONS_SAVE_DELAY: Final = 5.0
 
 SERVICE_ASSIGN_VEHICLE: Final = "assign_vehicle"

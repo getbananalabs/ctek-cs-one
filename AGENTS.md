@@ -12,8 +12,8 @@ A custom Home Assistant integration for the **CTEK CS ONE Gen 2** charger. It re
 | `custom_components/ctek_cs_one/stream.py` | Live data stream with a watchdog for connections that go quiet |
 | `custom_components/ctek_cs_one/coordinator.py` | Polls the device list, joins it with the stream, adds and removes chargers |
 | `custom_components/ctek_cs_one/phase.py` | Charging phase derived from the state code and voltage |
-| `custom_components/ctek_cs_one/meter.py` | Ah delivered during a session, measured from the current |
-| `custom_components/ctek_cs_one/sessions.py` | Charging sessions and their vehicles: guess, confirmation, history, cloud figures |
+| `custom_components/ctek_cs_one/meter.py` | Ah and kWh delivered during a session, measured from the current and voltage |
+| `custom_components/ctek_cs_one/sessions.py` | Charging sessions and their vehicles: guess, confirmation, history, cloud figures, and the facts of each charge (energy, voltages, furthest phase) |
 | `custom_components/ctek_cs_one/select.py`, `event.py`, `services.py` | Vehicle on a charger, session events and the `assign_vehicle` action |
 | `custom_components/ctek_cs_one/config_flow.py` | Setup, reauthentication, reconfiguration and vehicles (config subentries) |
 | `custom_components/ctek_cs_one/translations/` | `en.json` is the source, `cs.json` is the Czech translation |
@@ -49,6 +49,8 @@ All five must pass. Coverage stays at or above its current level: a new branch i
 - Vehicles are referred to by their subentry ID, never by name, so renaming keeps the history. Without vehicles, no vehicle entity exists and no session is followed. A session still running when the last vehicle is removed is closed then, as is one without data for a day when Home Assistant starts.
 - An end that Home Assistant did not see is never guessed. `ended` is then the last message and `ended_before` the latest possible end; duration and charge stay unknown until the CTEK history tells them.
 - Session logic stays in `sessions.py` without Home Assistant objects, like `meter.py` and `phase.py`, so it can be tested on its own.
+- A new field of a saved session raises `SESSIONS_STORAGE_MINOR_VERSION` and gets a step in `sessions.migrate`. Saved sessions of an older version get `None`, never a guess. A minor version keeps the data readable for the previous release; a change that it cannot read needs a new major version.
+- The `charges` attributes are excluded from the recorder. With vehicles, they are limited to `CHARGES_LIMIT` items; without vehicles, the list of a charger stays as in 0.2.0. A new field goes into every list of charges and into the `session_ended` event under the same name.
 - Every user-visible string is in `translations/en.json`, with the same keys in every other language file. `tests/test_translations.py` checks this.
 
 ## Texts

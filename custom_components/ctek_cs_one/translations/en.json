@@ -202,11 +202,39 @@
           "confirmed": {
             "name": "Confirmed"
           },
+          "started": {
+            "name": "Started"
+          },
+          "ended": {
+            "name": "Ended"
+          },
           "minutes": {
             "name": "Minutes"
           },
           "amp_hours": {
             "name": "Charge delivered"
+          },
+          "kilowatt_hours": {
+            "name": "Energy delivered"
+          },
+          "energy_estimated": {
+            "name": "Energy estimated"
+          },
+          "connect_voltage": {
+            "name": "Voltage when connected"
+          },
+          "disconnect_voltage": {
+            "name": "Voltage when disconnected"
+          },
+          "top_phase": {
+            "name": "Furthest phase reached",
+            "state": {
+              "idle": "Idle",
+              "starting": "Starting",
+              "bulk": "Bulk",
+              "absorption": "Absorption",
+              "float": "Float"
+            }
           },
           "discarded": {
             "name": "Discarded"

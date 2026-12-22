@@ -9,5 +9,5 @@
   "issue_tracker": "https://github.com/getbananalabs/ctek-cs-one/issues",
   "loggers": ["custom_components.ctek_cs_one"],
   "requirements": [],
-  "version": "0.2.0"
+  "version": "0.3.0"
 }

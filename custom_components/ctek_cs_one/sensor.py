@@ -2,7 +2,7 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Final
 
 from homeassistant.components.sensor import (
@@ -24,12 +24,12 @@ from homeassistant.helpers.typing import StateType
 from homeassistant.util import dt as dt_util
 
 from .api import CODE_OFFLINE, ChargeRecord, ChargerState
-from .const import HISTORY_WINDOW
-from .coordinator import Charger, CtekConfigEntry
+from .const import CHARGES_LIMIT, HISTORY_WINDOW
+from .coordinator import Charger, CtekConfigEntry, CtekCoordinator
 from .entity import CtekEntity, CtekVehicleEntity, add_charger_entities
 from .meter import MeterReading
 from .phase import Phase
-from .sessions import Session, SessionBook
+from .sessions import FACTS, Session, SessionBook, describe
 
 PARALLEL_UPDATES = 0
 
@@ -54,17 +54,52 @@ def _history_total(charger: Charger) -> float | None:
     return round(sum(record.amp_hours for record in records), 3)
 
 
-def _history_attributes(charger: Charger) -> dict[str, Any]:
-    return {
-        "charges": [
-            {
-                "ended": record.ended.isoformat(),
-                "minutes": record.minutes,
-                "amp_hours": record.amp_hours,
-            }
-            for record in _recent(charger) or []
-        ]
+def _history_attributes(
+    charger: Charger, coordinator: CtekCoordinator
+) -> dict[str, Any]:
+    records = _recent(charger) or []
+    if (book := coordinator.book) is None:
+        # Without vehicles, the list stays as the cloud history tells it.
+        return {
+            "charges": [
+                {
+                    "ended": record.ended.isoformat(),
+                    "minutes": record.minutes,
+                    "amp_hours": record.amp_hours,
+                }
+                for record in records
+            ]
+        }
+    device_id = charger.device.device_id
+    sessions = {
+        session.cloud_ended: session
+        for session in book.sessions
+        if session.charger == device_id and session.cloud_ended is not None
     }
+    charges: list[dict[str, Any]] = []
+    for record in records[-CHARGES_LIMIT:]:
+        figures = {
+            "ended": record.ended.isoformat(),
+            "minutes": record.minutes,
+            "amp_hours": record.amp_hours,
+        }
+        if (session := sessions.get(record.ended)) is not None:
+            vehicle = coordinator.vehicles.get(session.vehicle or "")
+            charges.append({**describe(session), **figures, "vehicle": vehicle})
+            continue
+        # A charge that Home Assistant did not follow.
+        started = record.ended - timedelta(minutes=record.minutes)
+        charges.append(
+            {
+                "session_id": None,
+                "started": started.isoformat(),
+                **figures,
+                **dict.fromkeys(FACTS),
+                "confirmed": None,
+                "vehicle": None,
+            }
+        )
+    return {"charges": charges}
 
 
 def _code_available(charger: Charger) -> bool:
@@ -78,7 +113,7 @@ class CtekSensorDescription(SensorEntityDescription):
     """Sensor that describes the charger as a whole."""
 
     value_fn: Callable[[Charger], StateType | datetime]
-    attributes_fn: Callable[[Charger], dict[str, Any]] | None = None
+    attributes_fn: Callable[[Charger, CtekCoordinator], dict[str, Any]] | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -208,17 +243,7 @@ def _vehicle_attributes(book: SessionBook, vehicle_id: str) -> dict[str, Any]:
     return {
         # The total counts these as nothing, so it is then too low.
         "unmeasured_charges": sum(session.amp_hours is None for session in sessions),
-        "charges": [
-            {
-                "session_id": session.session_id,
-                "started": session.started.isoformat(),
-                "ended": session.ended and session.ended.isoformat(),
-                "minutes": session.minutes,
-                "amp_hours": session.amp_hours,
-                "confirmed": session.confirmed,
-            }
-            for session in sessions
-        ],
+        "charges": [describe(session) for session in sessions[-CHARGES_LIMIT:]],
     }
 
 
@@ -264,6 +289,8 @@ class MeterStoredData(ExtraStoredData):
             "active": reading.active,
             "timestamp": reading.timestamp and reading.timestamp.isoformat(),
             "current": reading.current,
+            "kilowatt_hours": reading.kilowatt_hours,
+            "voltage": reading.voltage,
         }
 
     @staticmethod
@@ -275,9 +302,16 @@ class MeterStoredData(ExtraStoredData):
                 data["active"] is True,
                 data["timestamp"] and datetime.fromisoformat(data["timestamp"]),
                 None if data["current"] is None else float(data["current"]),
+                # Missing in the state saved by release 0.2.0.
+                _optional_float(data.get("kilowatt_hours")),
+                _optional_float(data.get("voltage")),
             )
         except KeyError, TypeError, ValueError:
             return None
+
+
+def _optional_float(value: Any) -> float | None:
+    return None if value is None else float(value)
 
 
 async def async_setup_entry(
@@ -330,7 +364,7 @@ class CtekSensor(CtekEntity, SensorEntity):
         charger = self.charger
         if charger is None or self.entity_description.attributes_fn is None:
             return None
-        return self.entity_description.attributes_fn(charger)
+        return self.entity_description.attributes_fn(charger, self.coordinator)
 
 
 class CtekLiveSensor(CtekEntity, SensorEntity):

@@ -2,6 +2,7 @@
 
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
+from itertools import pairwise
 import json
 from typing import Any
 from unittest.mock import patch
@@ -642,3 +643,219 @@ async def test_stopping_home_assistant_saves_the_charges(
     await hass.async_block_till_done()
     (session,) = store(hass_storage, entry)["sessions"]
     assert (session["vehicle"], session["confirmed"]) == (vehicles["Camper"], True)
+
+
+CHARGER_TOTAL = "sensor.test_charger_charge_delivered_in_30_days"
+
+
+async def test_facts_of_a_charge_survive_a_restart(
+    hass: HomeAssistant,
+    cloud: FakeCloud,
+    setup: Setup,
+    entry: MockConfigEntry,
+    vehicles: dict[str, str],
+    hass_storage: dict[str, Any],
+    clock: Clock,
+) -> None:
+    start = datetime.now(UTC) - timedelta(minutes=4.5)
+    # Minutes after the start, the charger state and the voltage. The current
+    # is 6 A all the time.
+    readings = (
+        (0, 4, 12.6),
+        (0.5, 4, 12.45),
+        # Under charge, so not the resting voltage.
+        (1, 5, 12.3),
+        (1.5, 5, 13.0),
+        (3.5, 5, 14.1),
+        (4.5, 6, 13.6),
+    )
+
+    def at(minutes: float, code: int, voltage: float) -> dict[str, Any]:
+        time = (start + timedelta(minutes=minutes)).isoformat()
+        return state(
+            timestamp=time,
+            charger_state=code,
+            sampled_voltage=voltage * 1000,
+            sampled_current=6000,
+        )
+
+    cloud.last_state = idle_state()
+    await setup()
+    await until(lambda: value(hass, "phase") == "idle")
+    for reading in readings[:4]:
+        await cloud.send(at(*reading))
+    await until(lambda: value(hass, "voltage") == "13.0")
+    # Home Assistant restarts in the middle of the charge.
+    cloud.last_state = at(*readings[3])
+    await hass.config_entries.async_reload(entry.entry_id)
+    await until(lambda: value(hass, "voltage") == "13.0")
+    (saved,) = store(hass_storage, entry)["sessions"]
+    assert (saved["connect_voltage"], saved["top_phase"]) == (12.45, "bulk")
+    for reading in readings[4:]:
+        await cloud.send(at(*reading))
+    await until(lambda: value(hass, "phase") == "float")
+    await cloud.send(idle_state(timestamp=clock.iso()))
+    await until(lambda: get(hass, EVENTS).attributes["event_type"] == "session_ended")
+
+    energy = sum(
+        (before[2] + after[2]) / 2 * 6 * (after[0] - before[0]) / 60 / 1000
+        for before, after in pairwise(readings)
+    )
+    event = get(hass, EVENTS).attributes
+    assert event["started"] == start.isoformat()
+    assert event["ended"] is not None
+    assert event["kilowatt_hours"] == pytest.approx(energy, abs=1e-4)
+    assert event["energy_estimated"] is False
+    assert (event["connect_voltage"], event["disconnect_voltage"]) == (12.45, 13.6)
+    assert event["top_phase"] == "float"
+    (charge,) = get(hass, FAMILY_TOTAL).attributes["charges"]
+    assert charge == {
+        "session_id": event["session_id"],
+        "started": event["started"],
+        "ended": event["ended"],
+        "minutes": event["minutes"],
+        "amp_hours": event["amp_hours"],
+        "kilowatt_hours": event["kilowatt_hours"],
+        "energy_estimated": False,
+        "connect_voltage": 12.45,
+        "disconnect_voltage": 13.6,
+        "top_phase": "float",
+        "confirmed": False,
+    }
+
+    # The cloud history replaces the charge, and the energy follows it.
+    ended = clock.utcnow().replace(tzinfo=None)
+    month = ended.date().replace(day=1).isoformat()
+    cloud.history[month] = [
+        {"time": ended.isoformat(), "duration": 5, "energy_used": 0.5},
+        # A charge that Home Assistant did not follow.
+        {
+            "time": (ended - timedelta(hours=3)).isoformat(),
+            "duration": 60,
+            "energy_used": 4.0,
+        },
+    ]
+    await poll(hass, clock)
+    (charge,) = get(hass, FAMILY_TOTAL).attributes["charges"]
+    assert charge["amp_hours"] == 0.5
+    assert charge["kilowatt_hours"] == pytest.approx(
+        event["kilowatt_hours"] * 0.5 / event["amp_hours"], abs=1e-4
+    )
+    assert charge["energy_estimated"] is False
+    unfollowed, followed = get(hass, CHARGER_TOTAL).attributes["charges"]
+    assert followed == {**charge, "ended": followed["ended"], "vehicle": "Family car"}
+    assert datetime.fromisoformat(followed["ended"]) == ended.replace(tzinfo=UTC)
+    started = ended.replace(tzinfo=UTC) - timedelta(hours=4)
+    assert unfollowed == {
+        "session_id": None,
+        "started": started.isoformat(),
+        "ended": (started + timedelta(hours=1)).isoformat(),
+        "minutes": 60,
+        "amp_hours": 4.0,
+        "kilowatt_hours": None,
+        "energy_estimated": None,
+        "connect_voltage": None,
+        "disconnect_voltage": None,
+        "top_phase": None,
+        "confirmed": None,
+        "vehicle": None,
+    }
+
+    diagnostics = await async_get_config_entry_diagnostics(hass, entry)
+    sessions = diagnostics["chargers"][0]["sessions"]
+    assert (sessions["energy_measured"], sessions["energy_estimated"]) == (1, 0)
+    assert sessions["connect_voltage_known"] == 1
+    assert sessions["top_phase"] == {"float": 1}
+
+
+async def test_charges_of_release_0_2_0(
+    hass: HomeAssistant,
+    cloud: FakeCloud,
+    setup: Setup,
+    entry: MockConfigEntry,
+    vehicles: dict[str, str],
+    hass_storage: dict[str, Any],
+) -> None:
+    last_seen = datetime.now(UTC) - timedelta(hours=2)
+    old = saved(
+        "01OLD",
+        last_seen,
+        vehicles["Camper"],
+        ended=last_seen.isoformat(),
+        minutes=60,
+        amp_hours=3.0,
+        source="cloud",
+        cloud_ended=last_seen.isoformat(),
+    )
+    stored(hass_storage, entry, old)
+    cloud.last_state = idle_state()
+    await setup()
+    await until(lambda: value(hass, "phase") == "idle")
+    (charge,) = get(hass, CAMPER_TOTAL).attributes["charges"]
+    assert charge["amp_hours"] == 3.0
+    for key in (
+        "kilowatt_hours",
+        "energy_estimated",
+        "connect_voltage",
+        "disconnect_voltage",
+        "top_phase",
+    ):
+        assert charge[key] is None, key
+    data = hass_storage[f"{DOMAIN}.{entry.entry_id}"]
+    assert (data["version"], data["minor_version"]) == (1, 2)
+    assert data["data"]["sessions"][0]["top_phase"] is None
+
+
+async def test_first_vehicle_added_during_a_charge(
+    hass: HomeAssistant,
+    cloud: FakeCloud,
+    setup: Setup,
+    entry: MockConfigEntry,
+    clock: Clock,
+) -> None:
+    start = datetime.now(UTC) - timedelta(minutes=40)
+
+    def at(minutes: float, voltage: float) -> dict[str, Any]:
+        time = (start + timedelta(minutes=minutes)).isoformat()
+        return state(
+            timestamp=time, sampled_voltage=voltage * 1000, sampled_current=3000
+        )
+
+    cloud.last_state = idle_state()
+    await setup()
+    await until(lambda: value(hass, "phase") == "idle")
+    # A charge runs for a while without vehicles.
+    for minutes, voltage in ((0, 12.3), (10, 13.6), (20, 14.2), (36, 14.3)):
+        await cloud.send(at(minutes, voltage))
+    await until(lambda: value(hass, "voltage") == "14.3")
+    # Adding the first vehicle reloads the account in the middle of the charge.
+    cloud.last_state = at(38, 14.4)
+    add_vehicle(hass, entry, "Family car")
+    await hass.async_block_till_done()
+    await until(lambda: hass.states.get(SELECT) is not None)
+    await until(lambda: value(hass, "voltage") == "14.4")
+    await cloud.send(at(39.5, 14.35))
+    await cloud.send(idle_state(timestamp=clock.iso()))
+    await until(
+        lambda: get(hass, EVENTS).attributes.get("event_type") == "session_ended"
+    )
+    event = get(hass, EVENTS).attributes
+    # Home Assistant joined the charge, so the voltage under charge is not taken
+    # for the resting one.
+    assert event["connect_voltage"] is None
+    (session,) = entry.runtime_data.sessions.sessions
+    assert session.start_seen is False
+
+    # The cloud record of the charge is not mistaken for an earlier charge, and
+    # it tells the start.
+    ended = clock.utcnow().replace(tzinfo=None)
+    month = ended.date().replace(day=1).isoformat()
+    cloud.history[month] = [
+        {"time": ended.isoformat(), "duration": 40, "energy_used": 2.0}
+    ]
+    await poll(hass, clock)
+    (charge,) = get(hass, FAMILY_TOTAL).attributes["charges"]
+    assert (charge["minutes"], charge["amp_hours"]) == (40, 2.0)
+    started = datetime.fromisoformat(charge["started"])
+    assert started == ended.replace(tzinfo=UTC) - timedelta(minutes=40)
+    assert charge["connect_voltage"] is None

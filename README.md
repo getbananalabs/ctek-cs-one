@@ -46,7 +46,7 @@ Connect your **CTEK CS ONE Gen 2** battery charger to Home Assistant. Watch a ch
 | **Charge delivered this session** | Ah measured since the battery was connected. It keeps rising while **Battery** stands still |
 | **Charging session** | On from connecting the battery until it is disconnected, including float |
 | **Program** | APTO, RECOND, SUPPLY or WAKE UP |
-| **Charge delivered in 30 days** | Total in Ah. The `charges` attribute lists every charge with its end, minutes and Ah |
+| **Charge delivered in 30 days** | Total in Ah. The `charges` attribute lists every charge with its end, minutes and Ah. With vehicles, also the [facts of each charge](#what-each-charge-tells-you) |
 | **Critical error**, **Recoverable error** | Problems reported by the charger |
 | **Cloud connection** | Whether the charger is online |
 | **Firmware** | The installed version and whether a newer one is waiting. Update it in the CTEK app |
@@ -173,7 +173,7 @@ Each vehicle appears as a device of its own, which you can assign to an area.
 
 | Entity | What it tells you |
 |---|---|
-| **Charge delivered in 30 days** | Total of the finished charges in Ah. The `charges` attribute lists each charge with `session_id`, `started`, `ended`, `minutes`, `amp_hours` and `confirmed`. A charge without a known `amp_hours` adds nothing to the total, and `unmeasured_charges` counts them |
+| **Charge delivered in 30 days** | Total of the finished charges in Ah. The `charges` attribute lists each charge, see [What each charge tells you](#what-each-charge-tells-you). A charge without a known `amp_hours` adds nothing to the total, and `unmeasured_charges` counts them |
 | **Last charge** | When the latest charge of the vehicle ended |
 
 Each charger gets four more entities:
@@ -183,7 +183,7 @@ Each charger gets four more entities:
 | **Vehicle** | The vehicle on the charger, or while it is idle, the one for the next charge. The attributes `session_id` and `confirmed` describe the running charge. `vehicle_ids` gives the ID of each vehicle by name |
 | **Vehicle needs confirmation** | On while the vehicle of the running charge is only a guess |
 | **Confirm vehicle** | Confirms the guess. Available only while a charge waits for confirmation. It changes only what Home Assistant keeps, never the charger |
-| **Charge events** | `session_started` and `session_ended`, with `session_id`, `vehicle` and `confirmed`, at the end also `minutes`, `amp_hours` and `discarded`. A discarded charge was too short to keep, a few seconds of touching the clamps, and its `session_id` leads nowhere |
+| **Charge events** | `session_started` and `session_ended`, with `session_id`, `vehicle`, `confirmed` and `started`. At the end also `ended`, `minutes`, `amp_hours`, `kilowatt_hours`, `energy_estimated`, `connect_voltage`, `disconnect_voltage`, `top_phase` and `discarded`. A discarded charge was too short to keep, a few seconds of touching the clamps, and its `session_id` leads nowhere |
 
 The charge is measured from the current while it runs. Once the charge appears in the CTEK history, the charger's own figure replaces the measurement. That also covers a charge whose start Home Assistant missed, and a charge whose end it missed: then the history also gives the end and the duration. A charge that has sent no data for a day when Home Assistant starts, or that is running when the last vehicle is removed, is closed the same way. The last 500 charges are kept in Home Assistant.
 
@@ -198,6 +198,34 @@ data:
   # Optional. From the charges attribute of a vehicle or from the charge events.
   session_id: 01KCZ0Q8V3M5TB2W4D6F8H0J2K
 ```
+
+### What each charge tells you
+
+Each charge keeps these facts in Home Assistant, so a dashboard can show them long after the recorder has dropped the readings. Each item of the `charges` attribute of a vehicle and the `session_ended` event carry the same fields:
+
+| Field | Unit | What it is |
+|---|---|---|
+| `session_id` | | Stable ID of the charge, for the action **Assign a vehicle to a charge** |
+| `started`, `ended` | ISO 8601 time in UTC | When the battery was connected and disconnected. If Home Assistant joined a charge that was already running, `started` is when it first saw it, until the CTEK history tells the real start |
+| `minutes` | min | Duration |
+| `amp_hours` | Ah | Charge delivered |
+| `kilowatt_hours` | kWh | Energy delivered, measured as voltage times current over time |
+| `energy_estimated` | | `false` when `kilowatt_hours` rests on measured voltages, `true` when it is estimated at 13.6 V |
+| `connect_voltage` | V | Resting voltage of the battery: the lowest reading in the first 2 minutes, before the charger lifts the voltage |
+| `disconnect_voltage` | V | The last reading before the battery was disconnected |
+| `top_phase` | | The furthest phase reached: `idle`, `starting`, `bulk`, `absorption` or `float`. A charge that reached `float` is complete |
+| `confirmed` | | Whether a person confirmed the vehicle |
+
+Any field except `session_id`, `started` and `confirmed` can be `null` when it is not known:
+
+- `connect_voltage` is taken only while the charger checks the battery: in the phase `idle` or `starting`, or below 0.5 A. It is `null` when Home Assistant started while a charge was already running, when the first vehicle was added during the charge, or when it saw no such reading in the first 2 minutes.
+- `amp_hours` and `kilowatt_hours` are `null` when Home Assistant did not see the whole charge: it joined a running charge or missed more than 30 minutes. `kilowatt_hours` alone is `null` when the charger sent no voltage, or when Home Assistant restarted during the charge right after the update from version 0.2.0. The CTEK history fills in the charge later, and the energy then as an estimate.
+- When Home Assistant missed the end, `minutes` and `disconnect_voltage` are `null` too, and `top_phase` is the furthest phase it saw. The CTEK history gives the end and the duration later.
+- Charges recorded by version 0.2.0 or earlier have no voltages or phase. Their energy is `null`, unless the CTEK history replaces their charge after the update. Then it is an estimate.
+
+Without vehicles, Home Assistant does not follow the charges, so these facts are not kept. The **Charge delivered in 30 days** of a charger then lists only `ended`, `minutes` and `amp_hours`. With vehicles, each item there also has the fields above and `vehicle`, the name of the vehicle. A charge from the CTEK history that Home Assistant did not follow has `null` in them, and its `started` is calculated from its end and duration. With vehicles, each `charges` attribute lists the latest 100 charges.
+
+The energy is measured together with the charge. When the CTEK history replaces the charge, a measured energy is scaled to the new figure, which keeps the measured average voltage. That needs at least 0.1 Ah measured, a CTEK figure between half and twice the measurement, and an average between 10 and 16 V. Otherwise the energy is an estimate of 13.6 V times the charge, and `energy_estimated` is `true`.
 
 ## How it works
 
@@ -375,13 +403,13 @@ I use the CTEK CS ONE integration for Home Assistant (https://github.com/getbana
 - Battery is a rough estimate in steps of 10%. It stays at 90% for the whole absorption phase, so do not use it to detect a full battery. Use the phase float instead.
 - Charge delivered this session (Ah) keeps rising during a charge. It is unknown when Home Assistant started in the middle of a charge.
 - Charging session (binary_sensor) is on from connecting the battery until it is disconnected, including float.
-- Charge delivered in 30 days has a charges attribute: a list of ended (ISO time), minutes and amp_hours.
+- Charge delivered in 30 days has a charges attribute: a list of ended (ISO time), minutes and amp_hours. With vehicles, each item also has the fields of a vehicle's charges below and vehicle (name); a charge Home Assistant did not follow has null in them.
 - When the readings are not current, for example when the charger is offline, phase, voltage and current are unavailable.
 - Optional vehicles: select ..._vehicle is the vehicle on the charger, or the one for the next charge while idle. Choosing a different option confirms the running charge; choosing the shown option does nothing. Its attributes session_id and confirmed describe the running charge, vehicle_ids maps each vehicle name to its ID.
 - button ..._confirm_vehicle confirms the guessed vehicle. It is available only while the running charge is unconfirmed.
 - binary_sensor ..._vehicle_needs_confirmation is on while the vehicle of the running charge is a guess.
-- event ..._charge_events has the event types session_started and session_ended with session_id, vehicle, confirmed, and at the end minutes, amp_hours (both can be null) and discarded (true for a charge too short to keep).
-- Each vehicle is a device with sensor <vehicle>_charge_delivered_in_30_days (charges and unmeasured_charges attributes) and sensor <vehicle>_last_charge (timestamp).
+- event ..._charge_events has the event types session_started and session_ended with session_id, vehicle, confirmed and started, and at the end ended, minutes, amp_hours, kilowatt_hours, energy_estimated, connect_voltage, disconnect_voltage, top_phase and discarded (true for a charge too short to keep).
+- Each vehicle is a device with sensor <vehicle>_charge_delivered_in_30_days (charges and unmeasured_charges attributes) and sensor <vehicle>_last_charge (timestamp). Each item of charges has session_id, started and ended (ISO times in UTC), minutes, amp_hours (Ah), kilowatt_hours (kWh), energy_estimated (true when kWh is 13.6 V times Ah, not measured), connect_voltage (V, resting voltage while the charger checks the battery in the first 2 minutes), disconnect_voltage (V, last reading), top_phase (furthest phase: idle, starting, bulk, absorption or float; float means the charge completed) and confirmed. Any of them except session_id, started and confirmed can be null. The latest 100 charges are listed.
 - The action ctek_cs_one.assign_vehicle targets the Vehicle select and takes vehicle (name or ID) and optionally session_id. Without session_id it changes the running or latest charge.
 ```
 
@@ -412,6 +440,8 @@ To report a vulnerability, please follow [SECURITY.md](SECURITY.md) instead of o
 | **A charge has the wrong vehicle** | Choose the right one in **Vehicle** while it charges, or use the action **Assign a vehicle to a charge** afterwards |
 | **The right vehicle is shown but still needs confirmation** | Select **Confirm vehicle**. Choosing the vehicle that is already shown does not reach Home Assistant |
 | **A charge has no duration or Ah** | Home Assistant did not see its end, for example during an outage. They are filled in once the charge appears in the CTEK history |
+| **A charge has no voltage when connected** | Home Assistant joined the charge while it was running or saw no reading while the charger checked the battery, or the charge was recorded by version 0.2.0 or earlier |
+| **`energy_estimated` is `true`** | Home Assistant did not measure the energy of the charge, or its measurement did not agree with the CTEK history: less than 0.1 Ah, a CTEK figure outside half to twice the measurement, or an average outside 10 to 16 V. The energy is then the charge from the CTEK history times 13.6 V |
 
 To report a problem, open the integration in **Settings > Devices & services**, choose **Download diagnostics** from the menu and attach the file to an issue.
 
