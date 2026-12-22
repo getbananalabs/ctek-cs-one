@@ -13,8 +13,11 @@ A custom Home Assistant integration for the **CTEK CS ONE Gen 2** charger. It re
 | `custom_components/ctek_cs_one/coordinator.py` | Polls the device list, joins it with the stream, adds and removes chargers |
 | `custom_components/ctek_cs_one/phase.py` | Charging phase derived from the state code and voltage |
 | `custom_components/ctek_cs_one/meter.py` | Ah delivered during a session, measured from the current |
-| `custom_components/ctek_cs_one/config_flow.py` | Setup, reauthentication and reconfiguration |
+| `custom_components/ctek_cs_one/sessions.py` | Charging sessions and their vehicles: guess, confirmation, history, cloud figures |
+| `custom_components/ctek_cs_one/select.py`, `event.py`, `services.py` | Vehicle on a charger, session events and the `assign_vehicle` action |
+| `custom_components/ctek_cs_one/config_flow.py` | Setup, reauthentication, reconfiguration and vehicles (config subentries) |
 | `custom_components/ctek_cs_one/translations/` | `en.json` is the source, `cs.json` is the Czech translation |
+| `blueprints/automation/ctek_cs_one/` | Blueprint that asks on the phone which vehicle is charging |
 | `tests/` | pytest with `pytest-homeassistant-custom-component` and a fake cloud in `tests/fake_cloud.py` |
 
 ## Set up and check
@@ -43,6 +46,9 @@ All five must pass. Coverage stays at or above its current level: a new branch i
 - Follow the patterns of the best core integrations: `DataUpdateCoordinator`, entity descriptions, `has_entity_name`, translations for every name and error, `diagnostics.py` that lists only fields known to be harmless (an allowlist, not redaction). The target is the Home Assistant quality scale, tracked in `quality_scale.yaml`; update it when a rule changes.
 - All I/O is async. Network failures back off and recover without a restart; the user never needs to reload the integration after an outage.
 - An entity that does not know its value is `unknown` or unavailable. It never shows an old value as if it were current.
+- Vehicles are referred to by their subentry ID, never by name, so renaming keeps the history. Without vehicles, no vehicle entity exists and no session is followed. A session still running when the last vehicle is removed is closed then, as is one without data for a day when Home Assistant starts.
+- An end that Home Assistant did not see is never guessed. `ended` is then the last message and `ended_before` the latest possible end; duration and charge stay unknown until the CTEK history tells them.
+- Session logic stays in `sessions.py` without Home Assistant objects, like `meter.py` and `phase.py`, so it can be tested on its own.
 - Every user-visible string is in `translations/en.json`, with the same keys in every other language file. `tests/test_translations.py` checks this.
 
 ## Texts

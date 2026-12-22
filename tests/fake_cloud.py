@@ -93,6 +93,7 @@ class FakeCloud:
         self.password = PASSWORD
         self.client_secret = CLIENT_SECRET
         self.sockets: list[web.WebSocketResponse] = []
+        self.socket_devices: list[str] = []
         self.socket_count = 0
         self.close_sockets_at_once = False
         self.hang: set[str] = set()
@@ -200,6 +201,7 @@ class FakeCloud:
         await socket.prepare(request)
         self.socket_count += 1
         self.sockets.append(socket)
+        self.socket_devices.append(request.match_info["device_id"])
         if self.last_state is not None:
             await socket.send_json(self.last_state)
         if self.close_sockets_at_once:
@@ -216,3 +218,10 @@ class FakeCloud:
             return
         self.last_state = message
         await self.sockets[-1].send_json(message)
+
+    async def send_to(self, device_id: str, message: dict[str, Any]) -> None:
+        """Send a message on the newest connection of a charger."""
+        index = (
+            len(self.socket_devices) - 1 - self.socket_devices[::-1].index(device_id)
+        )
+        await self.sockets[index].send_json({**message, "device_id": device_id})

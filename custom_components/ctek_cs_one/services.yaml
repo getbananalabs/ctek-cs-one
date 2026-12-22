@@ -1,0 +1,15 @@
+assign_vehicle:
+  target:
+    entity:
+      integration: ctek_cs_one
+      domain: select
+  fields:
+    vehicle:
+      required: true
+      example: Camper
+      selector:
+        text:
+    session_id:
+      example: 01KCZ0Q8V3M5TB2W4D6F8H0J2K
+      selector:
+        text:

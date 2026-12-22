@@ -31,6 +31,11 @@ def message(minutes: float, amps: float | None, **changes: object) -> ChargerSta
     )
 
 
+def idle(minutes: float) -> ChargerState:
+    time = START + timedelta(minutes=minutes)
+    return parsed(idle_state(timestamp=time.isoformat()))
+
+
 @pytest.fixture
 def meter() -> ChargeMeter:
     meter = ChargeMeter()
@@ -73,6 +78,24 @@ def test_unknown_when_a_part_is_missing(meter: ChargeMeter) -> None:
     meter.update(message(31, 6))
     meter.update(message(32, 6))
     assert meter.amp_hours is None
+
+
+def test_end_after_a_gap_is_unknown(meter: ChargeMeter) -> None:
+    meter.update(parsed(IDLE))
+    meter.update(message(0, 6))
+    meter.update(message(10, 6))
+    # The charge ended somewhere in the silence.
+    meter.update(
+        parsed(idle_state(timestamp=(START + timedelta(minutes=50)).isoformat()))
+    )
+    assert meter.amp_hours is None
+
+    meter.update(message(60, 6))
+    meter.update(message(70, 6))
+    meter.update(
+        parsed(idle_state(timestamp=(START + timedelta(minutes=80)).isoformat()))
+    )
+    assert meter.amp_hours == pytest.approx(1)
 
 
 def test_short_outage_of_the_charger(meter: ChargeMeter) -> None:

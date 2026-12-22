@@ -48,6 +48,13 @@ class ChargeMeter:
             # The charger may go on charging. The gap decides once it is back.
             return
         if not state.session_active:
+            if (
+                self._last is not None
+                and state.timestamp is not None
+                and state.timestamp - self._last[0] > MAX_GAP
+            ):
+                # The session ended somewhere in the gap.
+                self.amp_hours = None
             self._active = False
             self._last = None
             return

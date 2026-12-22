@@ -9,15 +9,20 @@ import probatio as vol
 from homeassistant.config_entries import (
     SOURCE_REAUTH,
     ConfigEntry,
+    ConfigEntryState,
     ConfigFlow,
     ConfigFlowResult,
+    ConfigSubentryFlow,
+    SubentryFlowResult,
 )
 from homeassistant.const import (
     CONF_CLIENT_ID,
     CONF_CLIENT_SECRET,
+    CONF_NAME,
     CONF_PASSWORD,
     CONF_USERNAME,
 )
+from homeassistant.core import callback
 from homeassistant.helpers.selector import (
     TextSelector,
     TextSelectorConfig,
@@ -33,7 +38,7 @@ from .api import (
     hash_password,
 )
 from .client import create_client
-from .const import CONF_PASSWORD_HASH, DOMAIN
+from .const import CONF_PASSWORD_HASH, DOMAIN, SUBENTRY_VEHICLE, VEHICLE_NAME_MAX
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -63,10 +68,19 @@ CREDENTIALS_SCHEMA = vol.Schema(
         vol.Optional(CONF_CLIENT_SECRET): _SECRET,
     }
 )
+VEHICLE_SCHEMA = vol.Schema({vol.Required(CONF_NAME): TextSelector()})
 
 
 class CtekConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle the config flow."""
+
+    @classmethod
+    @callback
+    def async_get_supported_subentry_types(
+        cls, config_entry: ConfigEntry[Any]
+    ) -> dict[str, type[ConfigSubentryFlow]]:
+        """Return the kinds of subentries: the vehicles of the account."""
+        return {SUBENTRY_VEHICLE: VehicleSubentryFlow}
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
@@ -131,7 +145,19 @@ class CtekConfigFlow(ConfigFlow, domain=DOMAIN):
                 },
             }
             if not (errors := await self._async_check({**entry.data, **updates})):
-                return self.async_update_reload_and_abort(entry, data_updates=updates)
+                # A loaded account reloads itself when it changes. Credentials that
+                # work again also need a reload when nothing has changed.
+                loaded = entry.state is ConfigEntryState.LOADED
+                changed = self.hass.config_entries.async_update_entry(
+                    entry, data={**entry.data, **updates}
+                )
+                if not (loaded and changed):
+                    self.hass.config_entries.async_schedule_reload(entry.entry_id)
+                return self.async_abort(
+                    reason="reauth_successful"
+                    if self.source == SOURCE_REAUTH
+                    else "reconfigure_successful"
+                )
         return self.async_show_form(
             step_id=step_id,
             data_schema=self.add_suggested_values_to_schema(
@@ -169,6 +195,69 @@ class CtekConfigFlow(ConfigFlow, domain=DOMAIN):
             _LOGGER.exception("Unexpected error")
             return {"base": "unknown"}
         return {"base": "no_chargers"} if need_charger and not devices else {}
+
+
+class VehicleSubentryFlow(ConfigSubentryFlow):
+    """Add or rename a vehicle. Removing one is built into Home Assistant."""
+
+    async def async_step_user(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Add a vehicle."""
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            name = _clean(user_input[CONF_NAME])
+            if not (errors := self._check(name)):
+                return self.async_create_entry(title=name, data={})
+        return self.async_show_form(
+            step_id="user",
+            data_schema=self.add_suggested_values_to_schema(VEHICLE_SCHEMA, user_input),
+            errors=errors,
+        )
+
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Rename a vehicle. Its ID and with it the history stay."""
+        subentry = self._get_reconfigure_subentry()
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            name = _clean(user_input[CONF_NAME])
+            if not (errors := self._check(name, subentry.subentry_id)):
+                # With an explicit reason, the message comes from this integration.
+                return self.async_update_and_abort(
+                    self._get_entry(),
+                    subentry,
+                    title=name,
+                    reason="reconfigure_successful",
+                )
+        return self.async_show_form(
+            step_id="reconfigure",
+            data_schema=self.add_suggested_values_to_schema(
+                VEHICLE_SCHEMA, user_input or {CONF_NAME: subentry.title}
+            ),
+            errors=errors,
+            description_placeholders={"name": subentry.title},
+        )
+
+    def _check(self, name: str, subentry_id: str | None = None) -> dict[str, str]:
+        """Return the errors of a name. The name identifies the vehicle in actions."""
+        if not name:
+            return {CONF_NAME: "name_empty"}
+        if len(name) > VEHICLE_NAME_MAX:
+            return {CONF_NAME: "name_too_long"}
+        if any(
+            vehicle.subentry_id != subentry_id
+            and vehicle.title.casefold() == name.casefold()
+            for vehicle in self._get_entry().get_subentries_of_type(SUBENTRY_VEHICLE)
+        ):
+            return {CONF_NAME: "name_exists"}
+        return {}
+
+
+def _clean(name: str) -> str:
+    """Return a name without repeated or surrounding spaces."""
+    return " ".join(name.split())
 
 
 def _without_secrets(user_input: dict[str, Any] | None) -> dict[str, Any]:

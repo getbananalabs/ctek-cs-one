@@ -60,6 +60,45 @@
       "reconfigure_successful": "The credentials have been changed."
     }
   },
+  "config_subentries": {
+    "vehicle": {
+      "entry_type": "Vehicle",
+      "initiate_flow": {
+        "user": "Add vehicle",
+        "reconfigure": "Rename"
+      },
+      "step": {
+        "user": {
+          "title": "Add a vehicle",
+          "description": "Each vehicle gets its own charge history. When a charge starts, the integration guesses the vehicle. You can confirm or correct it on the page of the charger, or in a notification if you set up the blueprint.",
+          "data": {
+            "name": "Name"
+          },
+          "data_description": {
+            "name": "For example Family car or Camper, at most 40 characters."
+          }
+        },
+        "reconfigure": {
+          "title": "Rename the vehicle",
+          "description": "The charge history of {name} stays with the vehicle under its new name.",
+          "data": {
+            "name": "Name"
+          },
+          "data_description": {
+            "name": "At most 40 characters."
+          }
+        }
+      },
+      "error": {
+        "name_empty": "Enter a name.",
+        "name_too_long": "Use at most 40 characters.",
+        "name_exists": "Another vehicle already has this name."
+      },
+      "abort": {
+        "reconfigure_successful": "The vehicle has been renamed."
+      }
+    }
+  },
   "entity": {
     "binary_sensor": {
       "session": {
@@ -76,6 +115,14 @@
       },
       "live_data": {
         "name": "Live data"
+      },
+      "vehicle_unconfirmed": {
+        "name": "Vehicle needs confirmation"
+      }
+    },
+    "button": {
+      "confirm_vehicle": {
+        "name": "Confirm vehicle"
       }
     },
     "sensor": {
@@ -120,6 +167,67 @@
       },
       "session_charge": {
         "name": "Charge delivered this session"
+      },
+      "vehicle_charge_history": {
+        "name": "Charge delivered in 30 days",
+        "state_attributes": {
+          "unmeasured_charges": {
+            "name": "Charges without a measurement"
+          },
+          "charges": {
+            "name": "Charges"
+          }
+        }
+      },
+      "last_charge": {
+        "name": "Last charge"
+      }
+    },
+    "event": {
+      "charge_events": {
+        "name": "Charge events",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "session_started": "Charge started",
+              "session_ended": "Charge ended"
+            }
+          },
+          "session_id": {
+            "name": "Charge ID"
+          },
+          "vehicle": {
+            "name": "Vehicle"
+          },
+          "confirmed": {
+            "name": "Confirmed"
+          },
+          "minutes": {
+            "name": "Minutes"
+          },
+          "amp_hours": {
+            "name": "Charge delivered"
+          },
+          "discarded": {
+            "name": "Discarded"
+          }
+        }
+      }
+    },
+    "select": {
+      "vehicle": {
+        "name": "Vehicle",
+        "state_attributes": {
+          "session_id": {
+            "name": "Charge ID"
+          },
+          "confirmed": {
+            "name": "Confirmed"
+          },
+          "vehicle_ids": {
+            "name": "Vehicle IDs"
+          }
+        }
       }
     }
   },
@@ -135,6 +243,34 @@
     },
     "unexpected_response": {
       "message": "The CTEK cloud sent an unexpected answer. The service may have changed."
+    },
+    "unknown_vehicle": {
+      "message": "There is no such vehicle. Use the name shown in the Vehicle select or the ID of a vehicle."
+    },
+    "unknown_session": {
+      "message": "This charger has no charge with the ID {session_id}."
+    },
+    "no_session": {
+      "message": "This charger has no charge yet."
+    },
+    "nothing_to_confirm": {
+      "message": "The vehicle of the running charge is already confirmed, or no charge is running."
+    }
+  },
+  "services": {
+    "assign_vehicle": {
+      "name": "Assign a vehicle to a charge",
+      "description": "Sets and confirms the vehicle of a charge. Without a charge ID it changes the running charge, or the latest one when none is running.",
+      "fields": {
+        "vehicle": {
+          "name": "Vehicle",
+          "description": "The name of the vehicle as the Vehicle select shows it, or its ID from the vehicle_ids attribute."
+        },
+        "session_id": {
+          "name": "Charge ID",
+          "description": "Optional. The ID of an earlier charge, from the charges of a vehicle or from the charge events."
+        }
+      }
     }
   }
 }

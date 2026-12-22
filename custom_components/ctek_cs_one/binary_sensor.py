@@ -14,7 +14,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .coordinator import Charger, CtekConfigEntry
-from .entity import CtekEntity, add_charger_entities
+from .entity import CtekChargerVehicleEntity, CtekEntity, add_charger_entities
 
 PARALLEL_UPDATES = 0
 
@@ -71,6 +71,10 @@ BINARY_SENSORS: Final = (
     ),
 )
 
+VEHICLE_UNCONFIRMED: Final = BinarySensorEntityDescription(
+    key="vehicle_unconfirmed", translation_key="vehicle_unconfirmed"
+)
+
 
 async def async_setup_entry(
     hass: HomeAssistant,
@@ -78,12 +82,20 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up the binary sensors."""
+    vehicles = entry.runtime_data.book is not None
     add_charger_entities(
         entry,
         async_add_entities,
         lambda coordinator, device_id: [
-            CtekBinarySensor(coordinator, device_id, description)
-            for description in BINARY_SENSORS
+            *(
+                CtekBinarySensor(coordinator, device_id, description)
+                for description in BINARY_SENSORS
+            ),
+            *(
+                [CtekVehicleUnconfirmed(coordinator, device_id, VEHICLE_UNCONFIRMED)]
+                if vehicles
+                else []
+            ),
         ],
     )
 
@@ -106,3 +118,13 @@ class CtekBinarySensor(CtekEntity, BinarySensorEntity):
         """Return the value."""
         charger = self.charger
         return None if charger is None else self.entity_description.value_fn(charger)
+
+
+class CtekVehicleUnconfirmed(CtekChargerVehicleEntity, BinarySensorEntity):
+    """On while the vehicle of the running session is only a guess."""
+
+    @property
+    def is_on(self) -> bool:
+        """Return whether a person still has to confirm the vehicle."""
+        running = self.coordinator.sessions.running(self._device_id)
+        return running is not None and not running.confirmed

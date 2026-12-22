@@ -1,0 +1,644 @@
+"""Tests of vehicles, sessions and the vehicle entities."""
+
+from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime, timedelta
+import json
+from typing import Any
+from unittest.mock import patch
+
+import pytest
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from homeassistant.config_entries import SOURCE_RECONFIGURE, SOURCE_USER
+from homeassistant.const import (
+    EVENT_HOMEASSISTANT_FINAL_WRITE,
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
+)
+from homeassistant.core import HomeAssistant, State
+from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers import (
+    device_registry as dr,
+    entity_platform,
+    entity_registry as er,
+)
+
+from custom_components.ctek_cs_one import async_remove_config_entry_device
+from custom_components.ctek_cs_one.const import DOMAIN
+from custom_components.ctek_cs_one.coordinator import vehicle_identifier
+from custom_components.ctek_cs_one.diagnostics import async_get_config_entry_diagnostics
+
+from .conftest import Clock, add_vehicle, until
+from .fake_cloud import PASSWORD, FakeCloud, device, idle_state, state
+from .test_init import poll, value
+
+type Setup = Callable[[], Awaitable[None]]
+
+SELECT = "select.test_charger_vehicle"
+CONFIRM = "button.test_charger_confirm_vehicle"
+UNCONFIRMED = "binary_sensor.test_charger_vehicle_needs_confirmation"
+EVENTS = "event.test_charger_charge_events"
+FAMILY_TOTAL = "sensor.family_car_charge_delivered_in_30_days"
+CAMPER_TOTAL = "sensor.camper_charge_delivered_in_30_days"
+CAMPER_LAST = "sensor.camper_last_charge"
+
+
+def get(hass: HomeAssistant, entity_id: str) -> State:
+    found = hass.states.get(entity_id)
+    assert found is not None, entity_id
+    return found
+
+
+def store(hass_storage: dict[str, Any], entry: MockConfigEntry) -> dict[str, Any]:
+    return hass_storage[f"{DOMAIN}.{entry.entry_id}"]["data"]  # type: ignore[no-any-return]
+
+
+def started(minutes_ago: float, **changes: Any) -> dict[str, Any]:
+    time = datetime.now(UTC) - timedelta(minutes=minutes_ago)
+    return state(timestamp=time.isoformat(), sampled_current=6000, **changes)
+
+
+async def select(hass: HomeAssistant, option: str) -> None:
+    await hass.services.async_call(
+        "select",
+        "select_option",
+        {"entity_id": SELECT, "option": option},
+        blocking=True,
+    )
+
+
+def saved(
+    session_id: str, last_seen: datetime, vehicle: str, **changes: Any
+) -> dict[str, Any]:
+    """A session as the storage keeps it."""
+    return {
+        "id": session_id,
+        "charger": "TEST-0001",
+        "started": (last_seen - timedelta(hours=1)).isoformat(),
+        "last_seen": last_seen.isoformat(),
+        "vehicle": vehicle,
+        "confirmed": True,
+        **changes,
+    }
+
+
+def stored(
+    hass_storage: dict[str, Any], entry: MockConfigEntry, *sessions: dict[str, Any]
+) -> None:
+    hass_storage[f"{DOMAIN}.{entry.entry_id}"] = {
+        "version": 1,
+        "minor_version": 1,
+        "key": f"{DOMAIN}.{entry.entry_id}",
+        "data": {"sessions": list(sessions), "preselected": {}},
+    }
+
+
+async def assign(hass: HomeAssistant, **data: Any) -> None:
+    await hass.services.async_call(
+        DOMAIN, "assign_vehicle", {"entity_id": SELECT, **data}, blocking=True
+    )
+
+
+async def test_without_vehicles_nothing_changes(
+    hass: HomeAssistant,
+    cloud: FakeCloud,
+    setup: Setup,
+    entry: MockConfigEntry,
+    hass_storage: dict[str, Any],
+) -> None:
+    await setup()
+    await until(lambda: value(hass, "voltage") == "13.4")
+    await cloud.send(idle_state())
+    await until(lambda: value(hass, "phase") == "idle")
+    assert entry.runtime_data.book is None
+    registry = er.async_get(hass)
+    domains = {
+        entity.domain
+        for entity in er.async_entries_for_config_entry(registry, entry.entry_id)
+    }
+    assert domains == {"binary_sensor", "sensor", "update"}
+    assert hass.states.get(UNCONFIRMED) is None
+    coordinator = entry.runtime_data
+    with pytest.raises(RuntimeError):
+        coordinator.sessions  # noqa: B018
+    await hass.config_entries.async_unload(entry.entry_id)
+    assert f"{DOMAIN}.{entry.entry_id}" not in hass_storage
+
+
+async def test_a_charge_asks_for_the_vehicle(
+    hass: HomeAssistant,
+    cloud: FakeCloud,
+    setup: Setup,
+    vehicles: dict[str, str],
+) -> None:
+    cloud.last_state = idle_state()
+    await setup()
+    await until(lambda: value(hass, "phase") == "idle")
+    assert get(hass, SELECT).state == "Family car"
+    assert get(hass, SELECT).attributes["options"] == ["Family car", "Camper"]
+    assert get(hass, SELECT).attributes["session_id"] is None
+    assert get(hass, UNCONFIRMED).state == "off"
+    assert get(hass, EVENTS).state == STATE_UNKNOWN
+    assert get(hass, FAMILY_TOTAL).state == "0.0"
+    assert get(hass, CAMPER_LAST).state == STATE_UNKNOWN
+
+    await cloud.send(started(4))
+    await until(lambda: get(hass, UNCONFIRMED).state == "on")
+    attributes = get(hass, SELECT).attributes
+    session_id = attributes["session_id"]
+    assert attributes["confirmed"] is False
+    event = get(hass, EVENTS).attributes
+    assert event["event_type"] == "session_started"
+    assert (event["session_id"], event["vehicle"]) == (session_id, "Family car")
+    assert event["confirmed"] is False
+
+    await select(hass, "Camper")
+    assert get(hass, SELECT).state == "Camper"
+    assert get(hass, SELECT).attributes["confirmed"] is True
+    assert get(hass, UNCONFIRMED).state == "off"
+
+    await cloud.send(started(0))
+    await cloud.send(idle_state())
+    await until(lambda: get(hass, EVENTS).attributes["event_type"] == "session_ended")
+    event = get(hass, EVENTS).attributes
+    assert (event["vehicle"], event["confirmed"]) == ("Camper", True)
+    assert event["amp_hours"] == pytest.approx(0.4, abs=0.01)
+    assert event["minutes"] == 4
+    assert float(get(hass, CAMPER_TOTAL).state) == pytest.approx(0.4, abs=0.01)
+    assert get(hass, FAMILY_TOTAL).state == "0.0"
+    assert get(hass, CAMPER_LAST).state != STATE_UNKNOWN
+    (charge,) = get(hass, CAMPER_TOTAL).attributes["charges"]
+    assert charge["session_id"] == session_id
+    assert charge["confirmed"] is True
+    # The next charge guesses the vehicle of this one.
+    assert get(hass, SELECT).state == "Camper"
+    assert get(hass, SELECT).attributes["session_id"] is None
+
+
+async def test_vehicle_chosen_in_advance(
+    hass: HomeAssistant,
+    cloud: FakeCloud,
+    setup: Setup,
+    vehicles: dict[str, str],
+) -> None:
+    cloud.last_state = idle_state()
+    await setup()
+    await until(lambda: value(hass, "phase") == "idle")
+    await select(hass, "Camper")
+    assert get(hass, SELECT).state == "Camper"
+    await cloud.send(started(0))
+    await until(lambda: get(hass, EVENTS).state != STATE_UNKNOWN)
+    assert get(hass, EVENTS).attributes["confirmed"] is True
+    assert get(hass, UNCONFIRMED).state == "off"
+    with pytest.raises(ServiceValidationError):
+        await select(hass, "Removed car")
+
+
+async def test_assign_vehicle(
+    hass: HomeAssistant,
+    cloud: FakeCloud,
+    setup: Setup,
+    vehicles: dict[str, str],
+) -> None:
+    cloud.last_state = idle_state()
+    await setup()
+    await until(lambda: value(hass, "phase") == "idle")
+    with pytest.raises(ServiceValidationError) as raised:
+        await assign(hass, vehicle="Camper")
+    assert raised.value.translation_key == "no_session"
+
+    await cloud.send(started(3))
+    await cloud.send(started(0))
+    await cloud.send(idle_state())
+    await until(lambda: get(hass, EVENTS).attributes["event_type"] == "session_ended")
+    session_id = get(hass, EVENTS).attributes["session_id"]
+    assert get(hass, FAMILY_TOTAL).attributes["charges"]
+
+    # The latest charge, by a name in other letter case.
+    await assign(hass, vehicle=" camper ")
+    assert not get(hass, FAMILY_TOTAL).attributes["charges"]
+    assert get(hass, CAMPER_TOTAL).attributes["charges"][0]["confirmed"] is True
+    await assign(hass, vehicle="Family car", session_id=session_id)
+    assert get(hass, FAMILY_TOTAL).attributes["charges"]
+
+    with pytest.raises(ServiceValidationError) as raised:
+        await assign(hass, vehicle="Camper", session_id="missing")
+    assert raised.value.translation_key == "unknown_session"
+    with pytest.raises(ServiceValidationError) as raised:
+        await assign(hass, vehicle="Boat")
+    assert raised.value.translation_key == "unknown_vehicle"
+    # The message may end up in the log, so it names no vehicle.
+    assert not raised.value.translation_placeholders
+    assert "Family car" not in str(raised.value)
+    # Automations can use the ID of a vehicle, which survives renaming.
+    ids = get(hass, SELECT).attributes["vehicle_ids"]
+    assert ids == vehicles
+    await assign(hass, vehicle=ids["Camper"], session_id=session_id)
+    assert get(hass, CAMPER_TOTAL).attributes["charges"][0]["session_id"] == session_id
+
+
+async def test_session_survives_a_restart(
+    hass: HomeAssistant,
+    cloud: FakeCloud,
+    setup: Setup,
+    entry: MockConfigEntry,
+    vehicles: dict[str, str],
+    hass_storage: dict[str, Any],
+) -> None:
+    cloud.last_state = started(2)
+    await setup()
+    await until(lambda: get(hass, UNCONFIRMED).state == "on")
+    session_id = get(hass, SELECT).attributes["session_id"]
+    await select(hass, "Camper")
+
+    cloud.last_state = started(0)
+    await hass.config_entries.async_reload(entry.entry_id)
+    (saved,) = store(hass_storage, entry)["sessions"]
+    assert saved["vehicle"] == vehicles["Camper"]
+    assert saved["confirmed"] is True
+    await until(lambda: value(hass, "voltage") == "13.4")
+    assert get(hass, SELECT).attributes["session_id"] == session_id
+    assert get(hass, SELECT).state == "Camper"
+    assert get(hass, UNCONFIRMED).state == "off"
+
+
+async def test_charge_from_the_cloud_history(
+    hass: HomeAssistant,
+    cloud: FakeCloud,
+    setup: Setup,
+    vehicles: dict[str, str],
+    clock: Clock,
+) -> None:
+    # Home Assistant started in the middle of this charge.
+    cloud.last_state = started(3)
+    await setup()
+    await until(lambda: get(hass, UNCONFIRMED).state == "on")
+    await cloud.send(idle_state(timestamp=clock.iso()))
+    await until(lambda: get(hass, EVENTS).attributes["event_type"] == "session_ended")
+    assert get(hass, EVENTS).attributes["amp_hours"] is None
+    assert get(hass, FAMILY_TOTAL).state == "0.0"
+    ended = clock.utcnow().replace(tzinfo=None)
+    month = ended.date().replace(day=1).isoformat()
+    cloud.history[month] = [
+        {"time": ended.isoformat(), "duration": 240, "energy_used": 12.5}
+    ]
+    await poll(hass, clock)
+    assert get(hass, FAMILY_TOTAL).state == "12.5"
+    assert get(hass, FAMILY_TOTAL).attributes["charges"][0]["minutes"] == 240
+
+
+async def test_vehicles_in_the_user_interface(
+    hass: HomeAssistant,
+    cloud: FakeCloud,
+    setup: Setup,
+    entry: MockConfigEntry,
+) -> None:
+    await setup()
+    assert hass.states.get(SELECT) is None
+    flows = hass.config_entries.subentries
+    result = await flows.async_init(
+        (entry.entry_id, "vehicle"), context={"source": SOURCE_USER}
+    )
+    assert result["type"] is FlowResultType.FORM
+    for name, error in (
+        ("   ", "name_empty"),
+        ("x" * 41, "name_too_long"),
+    ):
+        result = await flows.async_configure(result["flow_id"], {"name": name})
+        assert result["errors"] == {"name": error}
+    result = await flows.async_configure(result["flow_id"], {"name": " Family  car "})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+    await until(lambda: hass.states.get(SELECT) is not None)
+    assert get(hass, SELECT).attributes["options"] == ["Family car"]
+    assert hass.states.get(FAMILY_TOTAL) is not None
+
+    result = await flows.async_init(
+        (entry.entry_id, "vehicle"), context={"source": SOURCE_USER}
+    )
+    result = await flows.async_configure(result["flow_id"], {"name": "FAMILY CAR"})
+    assert result["errors"] == {"name": "name_exists"}
+    result = await flows.async_configure(result["flow_id"], {"name": "Camper"})
+    await hass.async_block_till_done()
+    await until(lambda: hass.states.get(CAMPER_TOTAL) is not None)
+
+    # Renaming keeps the vehicle, its device and its entities.
+    (family,) = (
+        subentry
+        for subentry in entry.subentries.values()
+        if subentry.title == "Family car"
+    )
+    result = await flows.async_init(
+        (entry.entry_id, "vehicle"),
+        context={"source": SOURCE_RECONFIGURE, "subentry_id": family.subentry_id},
+    )
+    assert result["description_placeholders"] == {"name": "Family car"}
+    result = await flows.async_configure(result["flow_id"], {"name": "camper"})
+    assert result["errors"] == {"name": "name_exists"}
+    result = await flows.async_configure(result["flow_id"], {"name": "Family car"})
+    assert result["type"] is FlowResultType.ABORT
+    result = await flows.async_init(
+        (entry.entry_id, "vehicle"),
+        context={"source": SOURCE_RECONFIGURE, "subentry_id": family.subentry_id},
+    )
+    result = await flows.async_configure(result["flow_id"], {"name": "Estate"})
+    assert result["reason"] == "reconfigure_successful"
+    await hass.async_block_till_done()
+    await until(lambda: get(hass, SELECT).attributes["options"] == ["Estate", "Camper"])
+    devices = dr.async_get(hass)
+    vehicle_device = devices.async_get_device_by_identifier(
+        (DOMAIN, vehicle_identifier(family.subentry_id)), entry.entry_id
+    )
+    assert vehicle_device is not None
+    assert vehicle_device.name == "Estate"
+    assert hass.states.get(FAMILY_TOTAL) is not None
+    # A vehicle is removed from the list of vehicles, not as a device.
+    assert not await async_remove_config_entry_device(hass, entry, vehicle_device)
+
+    # Removing vehicles removes their devices, and the last one the rest.
+    for subentry_id in list(entry.subentries):
+        assert hass.config_entries.async_remove_subentry(entry, subentry_id)
+        await hass.async_block_till_done()
+    await until(lambda: hass.states.get(SELECT) is None)
+    assert devices.async_get(vehicle_device.id) is None
+    assert hass.states.get(CAMPER_TOTAL) is None
+    registry = er.async_get(hass)
+    assert registry.async_get(UNCONFIRMED) is None
+    assert registry.async_get(EVENTS) is None
+    assert hass.states.get("sensor.test_charger_voltage") is not None
+
+
+async def test_vehicle_devices_are_not_chargers(
+    hass: HomeAssistant,
+    cloud: FakeCloud,
+    setup: Setup,
+    entry: MockConfigEntry,
+    vehicles: dict[str, str],
+    clock: Clock,
+) -> None:
+    await setup()
+    for _ in range(4):
+        await poll(hass, clock)
+    assert hass.states.get(FAMILY_TOTAL) is not None
+    assert dr.async_get(hass).async_get_device_by_identifier(
+        (DOMAIN, vehicle_identifier(vehicles["Camper"])), entry.entry_id
+    )
+
+
+async def test_no_names_in_diagnostics(
+    hass: HomeAssistant,
+    cloud: FakeCloud,
+    setup: Setup,
+    entry: MockConfigEntry,
+    vehicles: dict[str, str],
+) -> None:
+    await setup()
+    await until(lambda: get(hass, UNCONFIRMED).state == "on")
+    diagnostics = await async_get_config_entry_diagnostics(hass, entry)
+    assert diagnostics["vehicles"] == 2
+    sessions = diagnostics["chargers"][0]["sessions"]
+    assert sessions["stored"] == 1
+    assert sessions["end_unknown"] == 0
+    assert sessions["running"]["confirmed"] is False
+    assert sessions["running"]["vehicle_known"] is True
+    text = json.dumps(diagnostics)
+    session_id = get(hass, SELECT).attributes["session_id"]
+    for private in ("Family car", "Camper", session_id, *vehicles.values()):
+        assert private not in text
+
+
+async def test_removed_account_leaves_no_sessions(
+    hass: HomeAssistant,
+    cloud: FakeCloud,
+    setup: Setup,
+    entry: MockConfigEntry,
+    vehicles: dict[str, str],
+    hass_storage: dict[str, Any],
+) -> None:
+    await setup()
+    await until(lambda: get(hass, UNCONFIRMED).state == "on")
+    await hass.config_entries.async_unload(entry.entry_id)
+    assert store(hass_storage, entry)["sessions"]
+    await hass.config_entries.async_remove(entry.entry_id)
+    assert f"{DOMAIN}.{entry.entry_id}" not in hass_storage
+
+
+@pytest.mark.parametrize("password", [PASSWORD, "new password"])
+async def test_new_credentials_reload_a_loaded_account_once(
+    hass: HomeAssistant,
+    cloud: FakeCloud,
+    setup: Setup,
+    entry: MockConfigEntry,
+    password: str,
+) -> None:
+    await setup()
+    cloud.password = password
+    result = await entry.start_reconfigure_flow(hass)
+    with patch.object(
+        hass.config_entries, "async_reload", wraps=hass.config_entries.async_reload
+    ) as reload:
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {"password": password}
+        )
+        await hass.async_block_till_done()
+    assert result["reason"] == "reconfigure_successful"
+    assert reload.call_count == 1
+
+
+async def test_confirm_the_guessed_vehicle(
+    hass: HomeAssistant,
+    cloud: FakeCloud,
+    setup: Setup,
+    vehicles: dict[str, str],
+) -> None:
+    cloud.last_state = idle_state()
+    await setup()
+    await until(lambda: value(hass, "phase") == "idle")
+    assert get(hass, CONFIRM).state == STATE_UNAVAILABLE
+
+    await cloud.send(started(4))
+    await until(lambda: get(hass, UNCONFIRMED).state == "on")
+    assert get(hass, CONFIRM).state == STATE_UNKNOWN
+    await hass.services.async_call(
+        "button", "press", {"entity_id": CONFIRM}, blocking=True
+    )
+    assert get(hass, SELECT).state == "Family car"
+    assert get(hass, SELECT).attributes["confirmed"] is True
+    assert get(hass, UNCONFIRMED).state == "off"
+    assert get(hass, CONFIRM).state == STATE_UNAVAILABLE
+
+    # Pressed from an older screen, it changes nothing.
+    (platform,) = (
+        platform
+        for platform in entity_platform.async_get_platforms(hass, DOMAIN)
+        if platform.domain == "button"
+    )
+    with pytest.raises(ServiceValidationError) as raised:
+        await platform.entities[CONFIRM].async_press()  # type: ignore[attr-defined]
+    assert raised.value.translation_key == "nothing_to_confirm"
+
+
+async def test_end_after_a_gap_takes_the_cloud_history(
+    hass: HomeAssistant,
+    cloud: FakeCloud,
+    setup: Setup,
+    vehicles: dict[str, str],
+    clock: Clock,
+) -> None:
+    cloud.last_state = idle_state()
+    await setup()
+    await until(lambda: value(hass, "phase") == "idle")
+    await cloud.send(started(0))
+    await until(lambda: get(hass, UNCONFIRMED).state == "on")
+    # The charger went silent for 45 minutes and then reports the charge over.
+    clock.tick(timedelta(minutes=45))
+    await cloud.send(idle_state(timestamp=clock.iso()))
+    await until(lambda: get(hass, EVENTS).attributes["event_type"] == "session_ended")
+    event = get(hass, EVENTS).attributes
+    assert (event["minutes"], event["amp_hours"], event["discarded"]) == (
+        None,
+        None,
+        False,
+    )
+    assert value(hass, "charge_delivered_this_session") == STATE_UNKNOWN
+    assert get(hass, FAMILY_TOTAL).state == "0.0"
+    assert get(hass, FAMILY_TOTAL).attributes["unmeasured_charges"] == 1
+
+    ended = (clock.utcnow() - timedelta(minutes=20)).replace(tzinfo=None)
+    month = ended.date().replace(day=1).isoformat()
+    cloud.history[month] = [
+        {"time": ended.isoformat(), "duration": 25, "energy_used": 3.5}
+    ]
+    await poll(hass, clock)
+    assert get(hass, FAMILY_TOTAL).state == "3.5"
+    assert get(hass, FAMILY_TOTAL).attributes["unmeasured_charges"] == 0
+    (charge,) = get(hass, FAMILY_TOTAL).attributes["charges"]
+    assert charge["minutes"] == 25
+    assert datetime.fromisoformat(charge["ended"]) == ended.replace(tzinfo=UTC)
+
+
+async def test_old_running_charge_is_closed_on_start(
+    hass: HomeAssistant,
+    cloud: FakeCloud,
+    setup: Setup,
+    entry: MockConfigEntry,
+    vehicles: dict[str, str],
+    hass_storage: dict[str, Any],
+) -> None:
+    last_seen = datetime.now(UTC) - timedelta(days=3)
+    stored(hass_storage, entry, saved("01OLD", last_seen, vehicles["Camper"]))
+    cloud.last_state = idle_state()
+    await setup()
+    await until(lambda: value(hass, "phase") == "idle")
+    assert get(hass, SELECT).attributes["session_id"] is None
+    assert get(hass, UNCONFIRMED).state == "off"
+    (charge,) = get(hass, CAMPER_TOTAL).attributes["charges"]
+    assert charge["minutes"] is None
+    assert datetime.fromisoformat(charge["ended"]) == last_seen
+    assert get(hass, CAMPER_TOTAL).attributes["unmeasured_charges"] == 1
+    # Nothing new happened, so there is no event.
+    assert get(hass, EVENTS).state == STATE_UNKNOWN
+
+
+async def test_removing_the_last_vehicle_closes_the_charge(
+    hass: HomeAssistant,
+    cloud: FakeCloud,
+    setup: Setup,
+    entry: MockConfigEntry,
+    vehicles: dict[str, str],
+    hass_storage: dict[str, Any],
+) -> None:
+    cloud.last_state = started(2)
+    await setup()
+    await until(lambda: get(hass, UNCONFIRMED).state == "on")
+    for subentry_id in list(entry.subentries):
+        assert hass.config_entries.async_remove_subentry(entry, subentry_id)
+        await hass.async_block_till_done()
+    await until(lambda: hass.states.get(SELECT) is None)
+    (session,) = store(hass_storage, entry)["sessions"]
+    assert session["ended"] is not None
+    assert session["ended_before"] is not None
+    assert session["minutes"] is None
+
+    # A vehicle added much later does not continue the old charge.
+    cloud.last_state = idle_state()
+    add_vehicle(hass, entry, "Camper")
+    await hass.async_block_till_done()
+    await until(lambda: hass.states.get(SELECT) is not None)
+    assert get(hass, SELECT).attributes["session_id"] is None
+
+
+async def test_time_from_the_future_is_not_used(
+    hass: HomeAssistant,
+    cloud: FakeCloud,
+    setup: Setup,
+    entry: MockConfigEntry,
+    vehicles: dict[str, str],
+) -> None:
+    cloud.last_state = idle_state()
+    await setup()
+    await until(lambda: value(hass, "phase") == "idle")
+    await cloud.send(started(4))
+    await until(lambda: get(hass, UNCONFIRMED).state == "on")
+    future = datetime.now(UTC) + timedelta(hours=2)
+    await cloud.send(state(timestamp=future.isoformat()))
+    await cloud.send(idle_state(timestamp=future.isoformat()))
+    await until(lambda: get(hass, EVENTS).attributes["event_type"] == "session_ended")
+    assert get(hass, EVENTS).attributes["minutes"] == 4
+    (session,) = entry.runtime_data.sessions.sessions
+    # The charger was idle before, so this is the real start.
+    assert session.start_seen is True
+    assert session.ended is not None
+    assert session.ended <= datetime.now(UTC)
+
+
+async def test_two_chargers_keep_their_own_charges(
+    hass: HomeAssistant,
+    cloud: FakeCloud,
+    setup: Setup,
+    vehicles: dict[str, str],
+) -> None:
+    cloud.devices = [device(), device("TEST-0002", device_alias="Second")]
+    cloud.last_state = idle_state()
+    await setup()
+    await until(lambda: "TEST-0002" in cloud.socket_devices)
+    await until(lambda: hass.states.get("select.second_vehicle") is not None)
+    await select(hass, "Camper")
+    await cloud.send_to("TEST-0002", started(4))
+    await until(
+        lambda: (
+            get(hass, "binary_sensor.second_vehicle_needs_confirmation").state == "on"
+        )
+    )
+    second = get(hass, "select.second_vehicle")
+    # The guess is the vehicle of the other charger's last charge, or the first.
+    assert second.state == "Family car"
+    assert get(hass, "button.second_confirm_vehicle").state == STATE_UNKNOWN
+    # The choice in advance stays with its own charger.
+    assert get(hass, SELECT).state == "Camper"
+    assert get(hass, SELECT).attributes["session_id"] is None
+    assert get(hass, CONFIRM).state == STATE_UNAVAILABLE
+    with pytest.raises(ServiceValidationError) as raised:
+        await assign(hass, vehicle="Camper", session_id=second.attributes["session_id"])
+    assert raised.value.translation_key == "unknown_session"
+
+
+async def test_stopping_home_assistant_saves_the_charges(
+    hass: HomeAssistant,
+    cloud: FakeCloud,
+    setup: Setup,
+    entry: MockConfigEntry,
+    vehicles: dict[str, str],
+    hass_storage: dict[str, Any],
+) -> None:
+    cloud.last_state = started(2)
+    await setup()
+    await until(lambda: get(hass, UNCONFIRMED).state == "on")
+    await select(hass, "Camper")
+    # The choice waits a few seconds before it is written.
+    assert f"{DOMAIN}.{entry.entry_id}" not in hass_storage
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_FINAL_WRITE)
+    await hass.async_block_till_done()
+    (session,) = store(hass_storage, entry)["sessions"]
+    assert (session["vehicle"], session["confirmed"]) == (vehicles["Camper"], True)

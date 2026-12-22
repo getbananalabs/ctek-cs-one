@@ -1,0 +1,165 @@
+blueprint:
+  name: Ask which vehicle is on the CTEK charger
+  description: >-
+    When a charge starts and the vehicle is only a guess, your phone asks
+    which vehicle it is. The guess is the first button. Choose one and the
+    charge is saved with that vehicle, even if it has ended in the meantime
+    or Home Assistant has restarted. Android shows up to three vehicles as
+    buttons; choose any other one in the Vehicle select of the charger while
+    it charges, or afterwards with the action Assign a vehicle to a charge.
+    A restart before the question is sent means no question for that charge.
+  domain: automation
+  source_url: https://github.com/getbananalabs/ctek-cs-one/blob/main/blueprints/automation/ctek_cs_one/ask_for_vehicle.yaml
+  author: Banana Labs
+  homeassistant:
+    min_version: 2026.10.0
+  input:
+    vehicle_entity:
+      name: Vehicle
+      description: The Vehicle select of your charger.
+      selector:
+        entity:
+          filter:
+            - integration: ctek_cs_one
+              domain: select
+    phone:
+      name: Phone
+      description: A phone or tablet with the Home Assistant app.
+      selector:
+        device:
+          filter:
+            - integration: mobile_app
+    delay:
+      name: Ask after
+      description: >-
+        How long after the start to ask. Touching the clamps briefly is not a
+        charge, and you may choose the vehicle on a dashboard in the meantime.
+      default:
+        minutes: 2
+      selector:
+        duration: {}
+    title:
+      name: Title
+      default: Which vehicle is charging?
+      selector:
+        text: {}
+    message:
+      name: Message
+      description: >-
+        "{{ guess }}" is the vehicle that the charge has now, "{{ charger }}"
+        the name of the charger.
+      default: "{{ charger }} has started a charge. Without an answer it stays with {{ guess }}."
+      selector:
+        text:
+          multiline: true
+
+# The automation keeps nothing while it waits. Each answer carries the charge and
+# the vehicle it is about, so it works hours later and after a restart.
+mode: parallel
+max: 10
+
+triggers:
+  - trigger: state
+    id: ask
+    entity_id: !input vehicle_entity
+    attribute: confirmed
+    to: false
+    for: !input delay
+  - trigger: event
+    id: answer
+    event_type: mobile_app_notification_action
+  - trigger: state
+    id: confirmed
+    entity_id: !input vehicle_entity
+    attribute: confirmed
+    to: true
+
+variables:
+  vehicle_entity: !input vehicle_entity
+  # An action reads CTEK_CS_ONE|<vehicle entity>|<charge ID>|<vehicle ID>.
+  prefix: "CTEK_CS_ONE|{{ vehicle_entity }}|"
+
+conditions:
+  - condition: template
+    value_template: >-
+      {% if trigger.id == 'answer' %}
+        {{ (trigger.event.data.action | default('') | string).startswith(prefix) }}
+      {% elif trigger.from_state is none
+         or trigger.from_state.state in ['unavailable', 'unknown'] %}
+        {# A restart or a reload adds the entity again. That is not a new charge. #}
+        false
+      {% elif trigger.id == 'ask' %}
+        {{ trigger.to_state.attributes.get('session_id') is not none }}
+      {% else %}
+        {# Only a charge that was waiting for an answer has a notification. #}
+        {{ trigger.from_state.attributes.get('confirmed') == false
+           and trigger.to_state.attributes.get('session_id') is not none
+           and trigger.from_state.attributes.get('session_id')
+               == trigger.to_state.attributes.get('session_id') }}
+      {% endif %}
+
+actions:
+  - choose:
+      - conditions:
+          - condition: trigger
+            id: ask
+        sequence:
+          - variables:
+              session_id: "{{ trigger.to_state.attributes.get('session_id') }}"
+              vehicle_ids: "{{ state_attr(vehicle_entity, 'vehicle_ids') or {} }}"
+              guess: "{{ states(vehicle_entity) }}"
+              charger_device: "{{ device_id(vehicle_entity) }}"
+              charger: "{{ device_attr(charger_device, 'name_by_user') or device_attr(charger_device, 'name') }}"
+          - condition: template
+            value_template: "{{ vehicle_ids | count > 1 }}"
+          - domain: mobile_app
+            type: notify
+            device_id: !input phone
+            title: !input title
+            message: !input message
+            data:
+              tag: "ctek_cs_one_{{ session_id }}"
+              actions: >-
+                {% set names = ([guess] if guess in vehicle_ids else [])
+                   + (vehicle_ids | reject('eq', guess) | list) %}
+                {% set ns = namespace(buttons=[]) %}
+                {% for name in names %}
+                  {% set ns.buttons = ns.buttons + [{
+                    'action': prefix ~ session_id ~ '|' ~ vehicle_ids[name],
+                    'title': name}] %}
+                {% endfor %}
+                {{ ns.buttons }}
+      - conditions:
+          - condition: trigger
+            id: answer
+        sequence:
+          - variables:
+              parts: "{{ trigger.event.data.action[prefix | length:].split('|') }}"
+          - action: ctek_cs_one.assign_vehicle
+            target:
+              entity_id: "{{ vehicle_entity }}"
+            data:
+              session_id: "{{ parts[0] }}"
+              vehicle: "{{ parts[1] }}"
+          # While the charge runs, confirming it removes the notification below.
+          - if:
+              - condition: template
+                value_template: "{{ state_attr(vehicle_entity, 'session_id') != parts[0] }}"
+            then:
+              - domain: mobile_app
+                type: notify
+                device_id: !input phone
+                message: clear_notification
+                data:
+                  tag: "ctek_cs_one_{{ parts[0] }}"
+      - conditions:
+          - condition: trigger
+            id: confirmed
+        sequence:
+          # Confirmed on a dashboard, with the button or by the answer.
+          - domain: mobile_app
+            type: notify
+            device_id: !input phone
+            message: clear_notification
+            data:
+              tag: "ctek_cs_one_{{ trigger.to_state.attributes.get('session_id') }}"

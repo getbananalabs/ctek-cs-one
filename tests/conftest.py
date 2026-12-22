@@ -3,7 +3,7 @@
 import asyncio
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from datetime import UTC, datetime, timedelta
-from types import SimpleNamespace
+from types import MappingProxyType, SimpleNamespace
 from typing import Any
 
 import aiohttp
@@ -12,6 +12,7 @@ import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 from yarl import URL
 
+from homeassistant.config_entries import ConfigSubentry
 from homeassistant.core import HomeAssistant
 
 from custom_components.ctek_cs_one import coordinator, sensor
@@ -78,6 +79,21 @@ def entry(hass: HomeAssistant) -> MockConfigEntry:
     )
     entry.add_to_hass(hass)
     return entry
+
+
+def add_vehicle(hass: HomeAssistant, entry: MockConfigEntry, title: str) -> str:
+    subentry = ConfigSubentry(
+        data=MappingProxyType({}), subentry_type="vehicle", title=title, unique_id=None
+    )
+    hass.config_entries.async_add_subentry(entry, subentry)
+    return subentry.subentry_id
+
+
+@pytest.fixture
+def vehicles(hass: HomeAssistant, entry: MockConfigEntry) -> dict[str, str]:
+    return {
+        title: add_vehicle(hass, entry, title) for title in ("Family car", "Camper")
+    }
 
 
 @pytest.fixture

@@ -1,18 +1,33 @@
 {
   "entity": {
     "binary_sensor": {
-      "session": { "default": "mdi:car-battery" },
       "cloud": { "default": "mdi:cloud-check-outline", "state": { "off": "mdi:cloud-off-outline" } },
-      "live_data": { "default": "mdi:access-point", "state": { "off": "mdi:access-point-off" } }
+      "live_data": { "default": "mdi:access-point", "state": { "off": "mdi:access-point-off" } },
+      "session": { "default": "mdi:car-battery" },
+      "vehicle_unconfirmed": { "default": "mdi:help-circle-outline", "state": { "off": "mdi:check-circle-outline" } }
+    },
+    "button": {
+      "confirm_vehicle": { "default": "mdi:car-check" }
+    },
+    "event": {
+      "charge_events": { "default": "mdi:car-clock" }
+    },
+    "select": {
+      "vehicle": { "default": "mdi:car" }
     },
     "sensor": {
       "charge_history": { "default": "mdi:history" },
       "connector_status": { "default": "mdi:power-plug-outline" },
+      "last_charge": { "default": "mdi:calendar-clock" },
       "phase": { "default": "mdi:battery-charging-outline" },
       "program": { "default": "mdi:tune-variant" },
       "session_charge": { "default": "mdi:battery-plus-variant" },
       "state_code": { "default": "mdi:numeric" },
-      "time_remaining": { "default": "mdi:timer-sand" }
+      "time_remaining": { "default": "mdi:timer-sand" },
+      "vehicle_charge_history": { "default": "mdi:history" }
     }
+  },
+  "services": {
+    "assign_vehicle": { "service": "mdi:car" }
   }
 }

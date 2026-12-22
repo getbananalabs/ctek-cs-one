@@ -60,6 +60,45 @@
       "reconfigure_successful": "Přihlašovací údaje jsou změněné."
     }
   },
+  "config_subentries": {
+    "vehicle": {
+      "entry_type": "Vozidlo",
+      "initiate_flow": {
+        "user": "Přidat vozidlo",
+        "reconfigure": "Přejmenovat"
+      },
+      "step": {
+        "user": {
+          "title": "Přidání vozidla",
+          "description": "Každé vozidlo má vlastní historii nabíjení. Když nabíjení začne, integrace vozidlo odhadne. Potvrdit nebo opravit ho můžete na stránce nabíječky, a když si nastavíte přiložený blueprint, i v oznámení.",
+          "data": {
+            "name": "Název"
+          },
+          "data_description": {
+            "name": "Například Rodinné auto nebo Obytný vůz, nejvýše 40 znaků."
+          }
+        },
+        "reconfigure": {
+          "title": "Přejmenování vozidla",
+          "description": "Historie nabíjení vozidla {name} zůstane zachována i pod novým názvem.",
+          "data": {
+            "name": "Název"
+          },
+          "data_description": {
+            "name": "Nejvýše 40 znaků."
+          }
+        }
+      },
+      "error": {
+        "name_empty": "Zadejte název.",
+        "name_too_long": "Název může mít nejvýše 40 znaků.",
+        "name_exists": "Tento název už má jiné vozidlo."
+      },
+      "abort": {
+        "reconfigure_successful": "Vozidlo je přejmenované."
+      }
+    }
+  },
   "entity": {
     "binary_sensor": {
       "session": {
@@ -76,6 +115,14 @@
       },
       "live_data": {
         "name": "Data v reálném čase"
+      },
+      "vehicle_unconfirmed": {
+        "name": "Vozidlo čeká na potvrzení"
+      }
+    },
+    "button": {
+      "confirm_vehicle": {
+        "name": "Potvrdit vozidlo"
       }
     },
     "sensor": {
@@ -120,6 +167,67 @@
       },
       "session_charge": {
         "name": "Dobito při tomto nabíjení"
+      },
+      "vehicle_charge_history": {
+        "name": "Dodaný náboj za 30 dní",
+        "state_attributes": {
+          "unmeasured_charges": {
+            "name": "Nabíjení bez změřeného náboje"
+          },
+          "charges": {
+            "name": "Nabíjení"
+          }
+        }
+      },
+      "last_charge": {
+        "name": "Poslední nabíjení"
+      }
+    },
+    "event": {
+      "charge_events": {
+        "name": "Události nabíjení",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "session_started": "Nabíjení začalo",
+              "session_ended": "Nabíjení skončilo"
+            }
+          },
+          "session_id": {
+            "name": "ID nabíjení"
+          },
+          "vehicle": {
+            "name": "Vozidlo"
+          },
+          "confirmed": {
+            "name": "Potvrzeno"
+          },
+          "minutes": {
+            "name": "Minuty"
+          },
+          "amp_hours": {
+            "name": "Dodaný náboj"
+          },
+          "discarded": {
+            "name": "Vyřazeno"
+          }
+        }
+      }
+    },
+    "select": {
+      "vehicle": {
+        "name": "Vozidlo",
+        "state_attributes": {
+          "session_id": {
+            "name": "ID nabíjení"
+          },
+          "confirmed": {
+            "name": "Potvrzeno"
+          },
+          "vehicle_ids": {
+            "name": "ID vozidel"
+          }
+        }
       }
     }
   },
@@ -135,6 +243,34 @@
     },
     "unexpected_response": {
       "message": "Cloud CTEK poslal neočekávanou odpověď. Služba se možná změnila."
+    },
+    "unknown_vehicle": {
+      "message": "Takové vozidlo neexistuje. Použijte název z výběru Vozidlo nebo ID vozidla."
+    },
+    "unknown_session": {
+      "message": "Tato nabíječka nemá nabíjení s ID {session_id}."
+    },
+    "no_session": {
+      "message": "Tato nabíječka zatím nemá žádné nabíjení."
+    },
+    "nothing_to_confirm": {
+      "message": "Vozidlo probíhajícího nabíjení už je potvrzené, nebo žádné nabíjení neprobíhá."
+    }
+  },
+  "services": {
+    "assign_vehicle": {
+      "name": "Přiřadit vozidlo k nabíjení",
+      "description": "Nastaví a potvrdí vozidlo nabíjení. Bez ID nabíjení změní probíhající nabíjení, a když žádné neprobíhá, to poslední.",
+      "fields": {
+        "vehicle": {
+          "name": "Vozidlo",
+          "description": "Název vozidla, jak ho ukazuje výběr Vozidlo, nebo jeho ID z atributu vehicle_ids."
+        },
+        "session_id": {
+          "name": "ID nabíjení",
+          "description": "Nepovinné. ID dřívějšího nabíjení z přehledu nabíjení vozidla nebo z událostí nabíjení."
+        }
+      }
     }
   }
 }

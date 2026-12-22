@@ -32,3 +32,23 @@ HISTORY_LIMIT: Final = 500
 
 # A single incomplete device list must not delete a device.
 POLLS_BEFORE_REMOVAL: Final = 3
+
+# Vehicles are config subentries, so renaming one keeps its history.
+SUBENTRY_VEHICLE: Final = "vehicle"
+VEHICLE_NAME_MAX: Final = 40
+# Keys of the entities that each charger has only when there are vehicles.
+VEHICLE_KEYS: Final = (
+    "vehicle",
+    "vehicle_unconfirmed",
+    "charge_events",
+    "confirm_vehicle",
+)
+SESSIONS_STORAGE_VERSION: Final = 1
+SESSIONS_SAVE_DELAY: Final = 5.0
+
+SERVICE_ASSIGN_VEHICLE: Final = "assign_vehicle"
+ATTR_VEHICLE: Final = "vehicle"
+ATTR_SESSION_ID: Final = "session_id"
+ATTR_CONFIRMED: Final = "confirmed"
+ATTR_VEHICLE_IDS: Final = "vehicle_ids"
+ATTR_DISCARDED: Final = "discarded"

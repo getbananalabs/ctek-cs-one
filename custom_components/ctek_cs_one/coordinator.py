@@ -1,15 +1,18 @@
 """Coordinator for the CTEK CS ONE integration."""
 
 import asyncio
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 import logging
+from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.event import async_call_later
+from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 from homeassistant.util.hass_dict import HassKey
@@ -34,13 +37,17 @@ from .const import (
     HISTORY_WINDOW,
     LIVE_PROOF,
     POLLS_BEFORE_REMOVAL,
+    SESSIONS_SAVE_DELAY,
+    SESSIONS_STORAGE_VERSION,
     STALE_ACTIVE,
     STALE_IDLE,
     STREAM_SILENCE_ACTIVE,
     STREAM_SILENCE_IDLE,
+    SUBENTRY_VEHICLE,
 )
 from .meter import ChargeMeter
 from .phase import Phase, PhaseTracker
+from .sessions import SessionBook, SessionEvent
 from .stream import ChargerStream
 
 _LOGGER = logging.getLogger(__name__)
@@ -49,6 +56,17 @@ _LOGGER = logging.getLogger(__name__)
 OWNERS: HassKey[dict[str, str]] = HassKey(f"{DOMAIN}_owners")
 
 type CtekConfigEntry = ConfigEntry[CtekCoordinator]
+type SessionListener = Callable[[SessionEvent], None]
+
+
+def vehicle_identifier(vehicle_id: str) -> str:
+    """Return the device identifier of a vehicle."""
+    return f"vehicle_{vehicle_id}"
+
+
+def sessions_store(hass: HomeAssistant, entry_id: str) -> Store[dict[str, Any]]:
+    """Return the storage of the sessions of an account."""
+    return Store(hass, SESSIONS_STORAGE_VERSION, f"{DOMAIN}.{entry_id}")
 
 
 @dataclass(slots=True)
@@ -180,7 +198,76 @@ class CtekCoordinator(DataUpdateCoordinator[dict[str, Charger]]):
         self._late_reading_logged = False
         # The chargers that each platform has created entities for.
         self.known: list[set[str]] = []
+        # Vehicle ID to name, in the order they were added.
+        self.vehicles: dict[str, str] = {
+            subentry.subentry_id: subentry.title
+            for subentry in entry.get_subentries_of_type(SUBENTRY_VEHICLE)
+        }
+        # Sessions are followed only when there is a vehicle to assign them to.
+        self.book: SessionBook | None = None
+        self._store = sessions_store(hass, entry.entry_id)
+        self._session_listeners: dict[str, list[SessionListener]] = {}
         entry.async_on_unload(self._release)
+
+    async def async_load_sessions(self) -> None:
+        """Read the saved sessions. Has to happen before the first live message.
+
+        Without vehicles, sessions are not followed. A session that was running
+        when the last vehicle was removed is closed, so it cannot go on for months
+        once a vehicle is added again.
+        """
+        data = await self._store.async_load()
+        book = SessionBook(list(self.vehicles), data, dt_util.utcnow())
+        if self.vehicles:
+            self.book = book
+            self._save_sessions()
+        elif data is not None and book.changed:
+            await self._store.async_save(book.as_dict())
+
+    async def async_shutdown(self) -> None:
+        """Save the sessions before the account is unloaded."""
+        await super().async_shutdown()
+        if self.book is not None:
+            self.book.changed = False
+            await self._store.async_save(self.book.as_dict())
+
+    @callback
+    def async_add_session_listener(
+        self, device_id: str, listener: SessionListener
+    ) -> CALLBACK_TYPE:
+        """Call a function when a session of a charger starts or ends."""
+        listeners = self._session_listeners.setdefault(device_id, [])
+        listeners.append(listener)
+        return lambda: listeners.remove(listener)
+
+    @property
+    def sessions(self) -> SessionBook:
+        """Return the sessions. Vehicle entities exist only when they are followed."""
+        if self.book is None:
+            raise RuntimeError("Sessions are followed only with a vehicle")
+        return self.book
+
+    @callback
+    def async_choose_vehicle(self, device_id: str, vehicle_id: str) -> None:
+        """Set the vehicle on a charger now, or for its next session."""
+        self.sessions.choose(device_id, vehicle_id)
+        self._save_sessions()
+        self.async_update_listeners()
+
+    @callback
+    def async_assign_vehicle(
+        self, device_id: str, vehicle_id: str, session_id: str | None
+    ) -> None:
+        """Set the vehicle of a session, by default the latest one."""
+        self.sessions.assign(device_id, vehicle_id, session_id)
+        self._save_sessions()
+        self.async_update_listeners()
+
+    @callback
+    def _save_sessions(self) -> None:
+        if self.book is not None and self.book.changed:
+            self.book.changed = False
+            self._store.async_delay_save(self.book.as_dict, SESSIONS_SAVE_DELAY)
 
     async def _async_update_data(self) -> dict[str, Charger]:
         try:
@@ -229,9 +316,10 @@ class CtekCoordinator(DataUpdateCoordinator[dict[str, Charger]]):
         """Keep the devices in step with the account."""
         registry = dr.async_get(self.hass)
         entry_id = self.config_entry.entry_id
+        vehicles = {vehicle_identifier(vehicle_id) for vehicle_id in self.vehicles}
         for entry in dr.async_entries_for_config_entry(registry, entry_id):
             for domain, device_id in entry.identifiers:
-                if domain != DOMAIN:
+                if domain != DOMAIN or device_id in vehicles:
                     continue
                 if (charger := chargers.get(device_id)) is not None:
                     self._missing.pop(device_id, None)
@@ -278,6 +366,9 @@ class CtekCoordinator(DataUpdateCoordinator[dict[str, Charger]]):
             _LOGGER.debug("Charge history is not available: %s", err)
             return
         charger.history = sorted(records)[-HISTORY_LIMIT:]
+        if self.book is not None:
+            self.book.reconcile(charger.device.device_id, charger.history)
+            self._save_sessions()
 
     def _start_stream(self, device_id: str, charger: Charger) -> None:
         stream = ChargerStream(
@@ -339,6 +430,13 @@ class CtekCoordinator(DataUpdateCoordinator[dict[str, Charger]]):
         """
         first = charger.state is None
         fresh = charger.update_state(state)
+        event = None
+        if self.book is not None and charger.state is not None:
+            # The state as the charger keeps it, without a time from the future.
+            event = self.book.observe(
+                device_id, charger.state, charger.meter.amp_hours, dt_util.utcnow()
+            )
+            self._save_sessions()
         self._cancel_expiration(device_id)
         if (expires_at := charger.expires_at) is not None:
             # Entities have to notice that a reading is old even when nothing else
@@ -355,6 +453,9 @@ class CtekCoordinator(DataUpdateCoordinator[dict[str, Charger]]):
                     "this computer is right"
                 )
         self.async_update_listeners()
+        if event is not None:
+            for listener in list(self._session_listeners.get(device_id, ())):
+                listener(event)
         return fresh
 
     @callback

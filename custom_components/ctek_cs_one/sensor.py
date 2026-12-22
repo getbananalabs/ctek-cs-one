@@ -26,9 +26,10 @@ from homeassistant.util import dt as dt_util
 from .api import CODE_OFFLINE, ChargeRecord, ChargerState
 from .const import HISTORY_WINDOW
 from .coordinator import Charger, CtekConfigEntry
-from .entity import CtekEntity, add_charger_entities
+from .entity import CtekEntity, CtekVehicleEntity, add_charger_entities
 from .meter import MeterReading
 from .phase import Phase
+from .sessions import Session, SessionBook
 
 PARALLEL_UPDATES = 0
 
@@ -185,6 +186,69 @@ SENSORS: Final = (
 )
 
 
+def _vehicle_sessions(book: SessionBook, vehicle_id: str) -> list[Session]:
+    return book.ended_sessions(vehicle_id, dt_util.utcnow() - HISTORY_WINDOW)
+
+
+def _vehicle_total(book: SessionBook, vehicle_id: str) -> float:
+    return round(
+        sum(
+            (
+                session.amp_hours or 0.0
+                for session in _vehicle_sessions(book, vehicle_id)
+            ),
+            0.0,
+        ),
+        3,
+    )
+
+
+def _vehicle_attributes(book: SessionBook, vehicle_id: str) -> dict[str, Any]:
+    sessions = _vehicle_sessions(book, vehicle_id)
+    return {
+        # The total counts these as nothing, so it is then too low.
+        "unmeasured_charges": sum(session.amp_hours is None for session in sessions),
+        "charges": [
+            {
+                "session_id": session.session_id,
+                "started": session.started.isoformat(),
+                "ended": session.ended and session.ended.isoformat(),
+                "minutes": session.minutes,
+                "amp_hours": session.amp_hours,
+                "confirmed": session.confirmed,
+            }
+            for session in sessions
+        ],
+    }
+
+
+@dataclass(frozen=True, kw_only=True)
+class CtekVehicleSensorDescription(SensorEntityDescription):
+    """Sensor of a vehicle, from the sessions kept in Home Assistant."""
+
+    value_fn: Callable[[SessionBook, str], StateType | datetime]
+    attributes_fn: Callable[[SessionBook, str], dict[str, Any]] | None = None
+
+
+VEHICLE_SENSORS: Final = (
+    CtekVehicleSensorDescription(
+        key="charge_history",
+        translation_key="vehicle_charge_history",
+        native_unit_of_measurement="Ah",
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=1,
+        value_fn=_vehicle_total,
+        attributes_fn=_vehicle_attributes,
+    ),
+    CtekVehicleSensorDescription(
+        key="last_charge",
+        translation_key="last_charge",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        value_fn=lambda book, vehicle_id: book.last_ended(vehicle_id),
+    ),
+)
+
+
 @dataclass(frozen=True)
 class MeterStoredData(ExtraStoredData):
     """State of the meter as Home Assistant stores it."""
@@ -237,6 +301,15 @@ async def async_setup_entry(
             CtekSessionChargeSensor(coordinator, device_id, SESSION_CHARGE),
         ],
     )
+    coordinator = entry.runtime_data
+    for vehicle_id in coordinator.vehicles:
+        async_add_entities(
+            [
+                CtekVehicleSensor(coordinator, vehicle_id, description)
+                for description in VEHICLE_SENSORS
+            ],
+            config_subentry_id=vehicle_id,
+        )
 
 
 class CtekSensor(CtekEntity, SensorEntity):
@@ -298,3 +371,26 @@ class CtekSessionChargeSensor(CtekLiveSensor, RestoreEntity):
         """Return the state of the meter."""
         charger = self.charger
         return MeterStoredData(None if charger is None else charger.meter.reading)
+
+
+class CtekVehicleSensor(CtekVehicleEntity, SensorEntity):
+    """Sensor of a vehicle."""
+
+    entity_description: CtekVehicleSensorDescription
+    _unrecorded_attributes = frozenset({"charges"})
+
+    @property
+    def native_value(self) -> StateType | datetime:
+        """Return the value."""
+        return self.entity_description.value_fn(
+            self.coordinator.sessions, self._vehicle_id
+        )
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        """Return the attributes."""
+        if self.entity_description.attributes_fn is None:
+            return None
+        return self.entity_description.attributes_fn(
+            self.coordinator.sessions, self._vehicle_id
+        )

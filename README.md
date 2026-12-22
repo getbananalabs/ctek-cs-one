@@ -15,13 +15,14 @@
   <a href="#what-you-get">What you get</a> |
   <a href="#a-charge-step-by-step">A charge</a> |
   <a href="#install">Install</a> |
+  <a href="#vehicles">Vehicles</a> |
   <a href="#how-it-works">How it works</a> |
   <a href="#use-it">Use it</a> |
   <a href="#ask-an-ai-assistant">AI assistant</a> |
   <a href="#troubleshooting">Troubleshooting</a>
 </p>
 
-Connect your **CTEK CS ONE Gen 2** battery charger to Home Assistant. Watch a charge in real time, get a message when the battery is full, and keep the history of every charge.
+Connect your **CTEK CS ONE Gen 2** battery charger to Home Assistant. Watch a charge in real time, get a message when the battery is full, and keep the history of every charge, also for each of your vehicles.
 
 > [!IMPORTANT]
 > This is an independent project. It is not affiliated with or supported by CTEK. It uses an interface that CTEK does not document and can change or close at any time.
@@ -50,6 +51,8 @@ Connect your **CTEK CS ONE Gen 2** battery charger to Home Assistant. Watch a ch
 | **Cloud connection** | Whether the charger is online |
 | **Firmware** | The installed version and whether a newer one is waiting. Update it in the CTEK app |
 
+Once you add your vehicles, each charger tells you which vehicle it is charging and each vehicle keeps its own history. See [Vehicles](#vehicles).
+
 <details>
 <summary><b>Entities that are off by default</b></summary>
 <br>
@@ -68,9 +71,9 @@ You can enable them on the device page.
 
 ## A charge, step by step
 
-What a whole charge looks like on a dashboard built from these entities. The card is an example of what you can build, it is not part of the integration.
+What a whole charge looks like on a dashboard built from these entities. The card is an example of what you can build, not part of the integration. Some figures on it are not entities. The card works them out itself from the recorded voltage and current, such as the battery voltage when connected, the charge added in each phase, the rating of the voltage, the battery level estimated from the voltage, the power and the energy in kWh.
 
-<p align="center"><b>1. Connected.</b> The charger pushes full current and the voltage climbs.</p>
+<p align="center"><b>1. Connected.</b> The charger pushes full current and the voltage climbs. The integration guesses the vehicle from the last charge and asks you to confirm it.</p>
 <p align="center"><img src="docs/images/charge-1-starting.png" width="100%" alt="Twenty-six minutes after connecting: 12.61 V, 3.9 A, 1.6 Ah added, battery at 60%, phase Charging"></p>
 
 <p align="center"><b>2. Absorption.</b> The voltage holds at about 14.15 V while the current slowly falls.</p>
@@ -78,6 +81,9 @@ What a whole charge looks like on a dashboard built from these entities. The car
 
 <p align="center"><b>3. Full.</b> In float the charger keeps the battery full at 13.3 V.</p>
 <p align="center"><img src="docs/images/charge-3-float.png" width="100%" alt="The next morning: 13.3 V, 0.5 A, 18.9 Ah added, battery at 100%, phase Float"></p>
+
+<p align="center"><b>4. History.</b> Every charge is kept with its vehicle, so you can see what each car or camper took. A charge you did not confirm can be confirmed or moved later.</p>
+<p align="center"><img src="docs/images/charge-4-history.png" width="100%" alt="Past charges of three vehicles with date, duration, Ah and the battery voltage when connected; one guest charge waits for confirmation"></p>
 
 ## Before you start
 
@@ -128,6 +134,70 @@ You need:
 </p>
 
 All Gen 2 chargers in the account appear at once. A charger that you add to the account later appears within five minutes, and one that you remove disappears within twenty.
+
+## Vehicles
+
+One charger often moves between vehicles: the family car, a camper over the winter, a guest's car. Add your vehicles, and the integration guesses which one is on the charger when a charge starts, lets you confirm or correct it, and keeps the charge history of each.
+
+Without vehicles the integration works as before and adds none of the entities below.
+
+### Add your vehicles
+
+1. Go to **Settings > Devices & services** and open **CTEK CS ONE (unofficial)**.
+2. Select **Add vehicle**, enter a name such as *Family car* or *Camper* and select **Submit**.
+3. Repeat this for each vehicle. For guests, add a vehicle called *Guest car*.
+
+To rename a vehicle, select the gear icon (**Rename**) next to it. Its history stays with it. To remove a vehicle, choose **Delete** in its menu. Its past charges stay in the history of the charger.
+
+### Which vehicle is charging
+
+When a charge starts, the integration takes the vehicle you chose in advance. Without one, it takes the vehicle of the previous charge and turns on **Vehicle needs confirmation** until someone confirms it.
+
+- **Confirm** a correct guess with **Confirm vehicle** while the charger charges. Choosing the vehicle that **Vehicle** already shows does not confirm it, because Home Assistant does not pass on a choice that changes nothing.
+- **Correct** the guess by choosing another vehicle in **Vehicle**. That confirms it too.
+- **Choose in advance** by choosing the vehicle in **Vehicle** while the charger is idle. The choice applies to the next charge only.
+- With **a single vehicle** there is nothing to confirm.
+- If no data arrives for more than 30 minutes during a charge, the vehicle may have been swapped in the meantime, so the integration asks again. If the charge ended during that time, its end, duration and charge stay unknown until the charge appears in the CTEK history.
+
+### Ask on your phone
+
+The blueprint sends a notification to your phone two minutes after a charge starts, when the vehicle is not yet confirmed. The guess is the first button. Choose the vehicle in the notification and the charge is saved with it, even if it has ended in the meantime or Home Assistant has restarted. When someone confirms the vehicle on a dashboard first, the notification disappears.
+
+<a href="https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fgetbananalabs%2Fctek-cs-one%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fctek_cs_one%2Fask_for_vehicle.yaml"><img src="https://my.home-assistant.io/badges/blueprint_import.svg" alt="Import the Ask which vehicle is on the CTEK charger blueprint into Home Assistant" height="48"></a>
+
+Select the button, choose the **Vehicle** entity of your charger and your phone, and save. The title and the message can be changed, for example to your language. Android shows up to three vehicles as buttons. Choose any other vehicle in **Vehicle** on a dashboard while it charges, or afterwards with the action **Assign a vehicle to a charge**.
+
+### History per vehicle
+
+Each vehicle appears as a device of its own, which you can assign to an area.
+
+| Entity | What it tells you |
+|---|---|
+| **Charge delivered in 30 days** | Total of the finished charges in Ah. The `charges` attribute lists each charge with `session_id`, `started`, `ended`, `minutes`, `amp_hours` and `confirmed`. A charge without a known `amp_hours` adds nothing to the total, and `unmeasured_charges` counts them |
+| **Last charge** | When the latest charge of the vehicle ended |
+
+Each charger gets four more entities:
+
+| Entity | What it tells you |
+|---|---|
+| **Vehicle** | The vehicle on the charger, or while it is idle, the one for the next charge. The attributes `session_id` and `confirmed` describe the running charge. `vehicle_ids` gives the ID of each vehicle by name |
+| **Vehicle needs confirmation** | On while the vehicle of the running charge is only a guess |
+| **Confirm vehicle** | Confirms the guess. Available only while a charge waits for confirmation. It changes only what Home Assistant keeps, never the charger |
+| **Charge events** | `session_started` and `session_ended`, with `session_id`, `vehicle` and `confirmed`, at the end also `minutes`, `amp_hours` and `discarded`. A discarded charge was too short to keep, a few seconds of touching the clamps, and its `session_id` leads nowhere |
+
+The charge is measured from the current while it runs. Once the charge appears in the CTEK history, the charger's own figure replaces the measurement. That also covers a charge whose start Home Assistant missed, and a charge whose end it missed: then the history also gives the end and the duration. A charge that has sent no data for a day when Home Assistant starts, or that is running when the last vehicle is removed, is closed the same way. The last 500 charges are kept in Home Assistant.
+
+To correct the vehicle of an earlier charge, use the action **Assign a vehicle to a charge**. Without `session_id` it changes the running charge, or the latest one when none is running. `vehicle` is the name of the vehicle or its ID from `vehicle_ids`, which stays the same when the vehicle is renamed.
+
+```yaml
+action: ctek_cs_one.assign_vehicle
+target:
+  entity_id: select.garage_charger_vehicle
+data:
+  vehicle: Camper
+  # Optional. From the charges attribute of a vehicle or from the charge events.
+  session_id: 01KCZ0Q8V3M5TB2W4D6F8H0J2K
+```
 
 ## How it works
 
@@ -203,6 +273,29 @@ actions:
       entity_id: notify.my_phone
     data:
       message: The battery charger reports a critical error.
+```
+
+</details>
+
+<details>
+<summary><b>Remind me when the camper has not been charged for a month</b></summary>
+
+```yaml
+alias: Camper needs a charge
+triggers:
+  - trigger: time
+    at: "18:00:00"
+conditions:
+  - condition: template
+    value_template: >-
+      {% set last = states('sensor.camper_last_charge') | as_datetime(none) %}
+      {{ last is not none and now() - last > timedelta(days=30) }}
+actions:
+  - action: notify.send_message
+    target:
+      entity_id: notify.my_phone
+    data:
+      message: The camper has not been charged for a month.
 ```
 
 </details>
@@ -284,6 +377,12 @@ I use the CTEK CS ONE integration for Home Assistant (https://github.com/getbana
 - Charging session (binary_sensor) is on from connecting the battery until it is disconnected, including float.
 - Charge delivered in 30 days has a charges attribute: a list of ended (ISO time), minutes and amp_hours.
 - When the readings are not current, for example when the charger is offline, phase, voltage and current are unavailable.
+- Optional vehicles: select ..._vehicle is the vehicle on the charger, or the one for the next charge while idle. Choosing a different option confirms the running charge; choosing the shown option does nothing. Its attributes session_id and confirmed describe the running charge, vehicle_ids maps each vehicle name to its ID.
+- button ..._confirm_vehicle confirms the guessed vehicle. It is available only while the running charge is unconfirmed.
+- binary_sensor ..._vehicle_needs_confirmation is on while the vehicle of the running charge is a guess.
+- event ..._charge_events has the event types session_started and session_ended with session_id, vehicle, confirmed, and at the end minutes, amp_hours (both can be null) and discarded (true for a charge too short to keep).
+- Each vehicle is a device with sensor <vehicle>_charge_delivered_in_30_days (charges and unmeasured_charges attributes) and sensor <vehicle>_last_charge (timestamp).
+- The action ctek_cs_one.assign_vehicle targets the Vehicle select and takes vehicle (name or ID) and optionally session_id. Without session_id it changes the running or latest charge.
 ```
 
 Replace the entity names if you renamed the charger. To work on the code itself, agents find their instructions in [AGENTS.md](AGENTS.md).
@@ -293,7 +392,8 @@ Replace the entity names if you renamed the charger. To work on the code itself,
 - **Read only.** There is no code that could start, stop or change a charge.
 - **One destination.** The integration talks only to `iot.ctek.com`, always over an encrypted connection.
 - **Your password is not stored.** Home Assistant keeps the hash that the service expects, together with the application key. The hash still opens your CTEK account and a weak password can be guessed from it, so protect your backups and use a strong password.
-- **Safe to share.** Diagnostics and the messages this integration writes to the log contain no email address, key, token, name or device number.
+- **Vehicles stay at home.** Vehicle names and the charge history per vehicle are stored only in Home Assistant.
+- **Safe to share.** Diagnostics and the messages this integration writes to the log contain no email address, key, token, name of a charger or vehicle, or device number.
 
 To report a vulnerability, please follow [SECURITY.md](SECURITY.md) instead of opening a public issue.
 
@@ -308,6 +408,10 @@ To report a vulnerability, please follow [SECURITY.md](SECURITY.md) instead of o
 | **Charge delivered this session is unknown** | The integration started in the middle of a charge or missed more than 30 minutes of it. The next charge is counted from its start |
 | **Entities are unavailable** | Look at **Cloud connection**. If it is off, the charger has no power or no Wi-Fi |
 | **Phase is unknown** | Enable **State code** and report the number together with what the CTEK app shows |
+| **The phone does not ask which vehicle** | The blueprint asks only with two or more vehicles and only while the vehicle is unconfirmed. It does not ask when Home Assistant restarted in the first minutes of the charge. Check the automation's traces and that the app may show notifications |
+| **A charge has the wrong vehicle** | Choose the right one in **Vehicle** while it charges, or use the action **Assign a vehicle to a charge** afterwards |
+| **The right vehicle is shown but still needs confirmation** | Select **Confirm vehicle**. Choosing the vehicle that is already shown does not reach Home Assistant |
+| **A charge has no duration or Ah** | Home Assistant did not see its end, for example during an outage. They are filled in once the charge appears in the CTEK history |
 
 To report a problem, open the integration in **Settings > Devices & services**, choose **Download diagnostics** from the menu and attach the file to an issue.
 
@@ -318,6 +422,8 @@ To change the password or the key, choose **Reconfigure** from the same menu.
 - Without an internet connection there is no data. The integration does not use Bluetooth.
 - The meaning of some state codes is unknown, and no real error has been observed yet.
 - Voltage and current are recorded as the charger sends them, about every 15 seconds during a session.
+- If Home Assistant restarts, or the integration is reloaded, during the first minutes of a charge, before the blueprint has asked, the phone is not asked for that charge. **Vehicle needs confirmation** stays on, so confirm the vehicle with **Confirm vehicle** or choose it in **Vehicle**.
+- If Home Assistant misses the end of one charge and the start of the next, for example during an outage of a few hours, the two count as one charge of one vehicle.
 
 ## Remove
 

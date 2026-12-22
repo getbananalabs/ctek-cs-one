@@ -5,6 +5,7 @@ from typing import Any
 from homeassistant.core import HomeAssistant
 
 from .coordinator import Charger, CtekConfigEntry
+from .sessions import SessionBook, Source
 
 
 async def async_get_config_entry_diagnostics(
@@ -18,11 +19,34 @@ async def async_get_config_entry_diagnostics(
     coordinator = entry.runtime_data
     return {
         "last_update_success": coordinator.last_update_success,
-        "chargers": [_charger(charger) for charger in coordinator.data.values()],
+        "vehicles": len(coordinator.vehicles),
+        "chargers": [
+            _charger(charger, coordinator.book) for charger in coordinator.data.values()
+        ],
     }
 
 
-def _charger(charger: Charger) -> dict[str, Any]:
+def _sessions(book: SessionBook, device_id: str) -> dict[str, Any]:
+    """Describe the sessions of a charger without vehicle names or IDs."""
+    sessions = [session for session in book.sessions if session.charger == device_id]
+    running = book.running(device_id)
+    return {
+        "stored": len(sessions),
+        "confirmed": sum(session.confirmed for session in sessions),
+        "from_cloud": sum(session.source is Source.CLOUD for session in sessions),
+        "end_unknown": sum(session.ended_before is not None for session in sessions),
+        "preselected": device_id in book.preselected,
+        "running": running
+        and {
+            "started": running.started.isoformat(),
+            "last_seen": running.last_seen.isoformat(),
+            "confirmed": running.confirmed,
+            "vehicle_known": running.vehicle in book.vehicles,
+        },
+    }
+
+
+def _charger(charger: Charger, book: SessionBook | None) -> dict[str, Any]:
     device, state = charger.device, charger.state
     return {
         "model": device.model,
@@ -39,6 +63,7 @@ def _charger(charger: Charger) -> dict[str, Any]:
         "charges_in_history": (
             None if charger.history is None else len(charger.history)
         ),
+        "sessions": book and _sessions(book, device.device_id),
         "state": state
         and {
             "code": state.code,
