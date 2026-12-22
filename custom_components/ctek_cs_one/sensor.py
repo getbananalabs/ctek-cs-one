@@ -2,7 +2,7 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Any, Final
 
 from homeassistant.components.sensor import (
@@ -54,46 +54,41 @@ def _history_total(charger: Charger) -> float | None:
     return round(sum(record.amp_hours for record in records), 3)
 
 
+def _record_figures(record: ChargeRecord) -> dict[str, Any]:
+    """Return what the cloud history tells about a charge."""
+    return {
+        "ended": record.ended.isoformat(),
+        "minutes": record.minutes,
+        "amp_hours": record.amp_hours,
+    }
+
+
 def _history_attributes(
     charger: Charger, coordinator: CtekCoordinator
 ) -> dict[str, Any]:
     records = _recent(charger) or []
     if (book := coordinator.book) is None:
         # Without vehicles, the list stays as the cloud history tells it.
-        return {
-            "charges": [
-                {
-                    "ended": record.ended.isoformat(),
-                    "minutes": record.minutes,
-                    "amp_hours": record.amp_hours,
-                }
-                for record in records
-            ]
-        }
+        return {"charges": [_record_figures(record) for record in records]}
     device_id = charger.device.device_id
     sessions = {
-        session.cloud_ended: session
+        session.cloud_started: session
         for session in book.sessions
-        if session.charger == device_id and session.cloud_ended is not None
+        if session.charger == device_id and session.cloud_started is not None
     }
     charges: list[dict[str, Any]] = []
     for record in records[-CHARGES_LIMIT:]:
-        figures = {
-            "ended": record.ended.isoformat(),
-            "minutes": record.minutes,
-            "amp_hours": record.amp_hours,
-        }
-        if (session := sessions.get(record.ended)) is not None:
+        if (session := sessions.get(record.started)) is not None:
+            # The same charge as in the list of its vehicle.
             vehicle = coordinator.vehicles.get(session.vehicle or "")
-            charges.append({**describe(session), **figures, "vehicle": vehicle})
+            charges.append({**describe(session), "vehicle": vehicle})
             continue
         # A charge that Home Assistant did not follow.
-        started = record.ended - timedelta(minutes=record.minutes)
         charges.append(
             {
                 "session_id": None,
-                "started": started.isoformat(),
-                **figures,
+                "started": record.started.isoformat(),
+                **_record_figures(record),
                 **dict.fromkeys(FACTS),
                 "confirmed": None,
                 "vehicle": None,

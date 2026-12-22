@@ -1,7 +1,7 @@
 """Fake CTEK cloud. All identifiers and credentials are made up."""
 
 import asyncio
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 import hashlib
 from typing import Any
 
@@ -61,6 +61,20 @@ def state(**changes: Any) -> dict[str, Any]:
         "error_recoverable": False,
         "timestamp": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
         **changes,
+    }
+
+
+def history_record(ended: datetime, minutes: int, amp_hours: float) -> dict[str, Any]:
+    """A record of the charge history. Its time is the start of the charge.
+
+    A time without a zone is in UTC, as the service sends it.
+    """
+    if ended.tzinfo is not None:
+        ended = ended.astimezone(UTC).replace(tzinfo=None)
+    return {
+        "time": (ended - timedelta(minutes=minutes)).isoformat(),
+        "duration": minutes,
+        "energy_used": amp_hours,
     }
 
 

@@ -49,11 +49,13 @@ Answers are wrapped in `data`, `status_code`, `status_message` and `timestamp`. 
 
 | Field | Meaning |
 |---|---|
-| `time` | End of the charge, ISO 8601 in UTC **without a zone suffix**, variable number of decimals |
+| `time` | **Start** of the charge, ISO 8601 in UTC **without a zone suffix**, variable number of decimals. The end is `time` plus `duration` |
 | `duration` | Whole minutes, can be 0 |
 | `energy_used` | Charge delivered in Ah |
 
-A charge in progress is not listed. Disconnecting the clamps can create several records of zero length within seconds.
+A charge in progress is not listed. Several records of zero length and almost no charge were observed within seconds of each other. Read with `time` as the start, they most likely come from connecting or touching the clamps, not from disconnecting. The integration never matches such a record to a charge.
+
+That `time` is the start was observed on 6 finished charges of one charger: it matched the moment the battery was connected within seconds to minutes, while the end of each charge was hours later. Releases up to 0.3.0 read it as the end.
 
 ## Live data
 

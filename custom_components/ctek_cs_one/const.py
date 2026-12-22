@@ -45,7 +45,8 @@ VEHICLE_KEYS: Final = (
 )
 SESSIONS_STORAGE_VERSION: Final = 1
 # Minor version 2 (release 0.3.0) adds energy, voltages and the top phase.
-SESSIONS_STORAGE_MINOR_VERSION: Final = 2
+# Minor version 3 (release 0.3.1) reads the time of a cloud record as its start.
+SESSIONS_STORAGE_MINOR_VERSION: Final = 3
 # Charges listed in one attribute, so that a state stays small.
 CHARGES_LIMIT: Final = 100
 SESSIONS_SAVE_DELAY: Final = 5.0

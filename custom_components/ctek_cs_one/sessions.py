@@ -14,9 +14,9 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
-from typing import Any, Final
+from typing import Any, Final, NamedTuple
 
-from homeassistant.util.ulid import ulid_now
+from homeassistant.util.ulid import ulid_now, ulid_to_bytes_or_none
 
 from .api import CODE_OFFLINE, ChargeRecord, ChargerState
 from .meter import MAX_GAP, valid_voltage
@@ -27,9 +27,10 @@ START_MAX_AGE: Final = timedelta(minutes=5)
 # Connecting and disconnecting the clamps can produce sessions of a few seconds.
 BLIP_DURATION: Final = timedelta(minutes=1)
 BLIP_CHARGE: Final = 0.01
-# A record of the cloud history belongs to the session that ended this close to it.
+# A record of the cloud history belongs to the session that started this close to
+# it, or, when the start was not seen, that ended this close to it.
 CLOUD_MATCH: Final = timedelta(minutes=10)
-# Records that end this close together come from one charge, and the largest wins.
+# Records this close together come from one charge, and the largest wins.
 CLOUD_CLUSTER: Final = timedelta(minutes=2)
 # A session without any message for this long is over, even though its end was
 # not seen.
@@ -103,7 +104,8 @@ class Session:
     amp_hours: float | None = None
     minutes: int | None = None
     source: Source | None = None
-    cloud_ended: datetime | None = None
+    # Start of the cloud record that gave the charge. It identifies the record.
+    cloud_started: datetime | None = None
     # Set when the end was not seen: it happened between last_seen and this time.
     # Until the cloud history tells the end, ended is last_seen and the duration
     # and the charge are unknown.
@@ -247,17 +249,26 @@ class SessionBook:
         """Take the charge of finished sessions from the cloud history.
 
         The history is the charger's own figure and also covers sessions whose
-        start Home Assistant missed. Each record goes to the session that ended
-        closest to it. Disconnecting the clamps can add records of almost no
+        start or end Home Assistant missed. A record tells the start of a charge
+        and its duration. It goes to the session that started closest to it, or,
+        when Home Assistant did not see the start, to the session that ended
+        closest to its end. Touching the clamps can add records of almost no
         charge right next to the real one, so within such a cluster the largest
         record wins.
         """
         used = {
-            session.cloud_ended
+            session.cloud_started
             for session in self.sessions
-            if session.charger == charger and session.cloud_ended is not None
+            if session.charger == charger and session.cloud_started is not None
         }
-        available = [record for record in records if record.ended not in used]
+        # A record of nothing, shorter than a minute, comes from touching the
+        # clamps. A session that is kept is longer or charged more, so such a
+        # record is never its own, even when it lies closer than the real one.
+        available = [
+            record
+            for record in records
+            if record.started not in used and not _blip(record)
+        ]
         sessions = [session for session in self.sessions if session.charger == charger]
         windows: dict[int, _Window] = {}
         pairs: list[tuple[timedelta, int, ChargeRecord]] = []
@@ -280,14 +291,15 @@ class SessionBook:
             if index in taken or record not in available:
                 continue
             window = windows[index]
+            key = window.key(record)
             best = max(
                 (
                     other
                     for other in available
-                    if abs(other.ended - record.ended) <= CLOUD_CLUSTER
+                    if abs(window.key(other) - key) <= CLOUD_CLUSTER
                     and window.distance(other) is not None
                 ),
-                key=lambda other: (other.amp_hours, -abs(other.ended - record.ended)),
+                key=lambda other: (other.amp_hours, -abs(window.key(other) - key)),
             )
             available.remove(best)
             taken.add(index)
@@ -295,19 +307,18 @@ class SessionBook:
             if session.ended_before is not None:
                 # Only the cloud knows when a session ended that was not followed
                 # to its end.
-                session.ended = best.ended
+                session.ended = max(best.ended, session.last_seen)
                 session.ended_before = None
-            cloud_start = best.ended - timedelta(minutes=best.minutes)
-            if not session.start_seen and cloud_start < session.started:
+            if not session.start_seen and best.started < session.started:
                 # Home Assistant joined a charge that had started before.
-                session.started = cloud_start
+                session.started = best.started
             session.kilowatt_hours, session.energy_estimated = _cloud_energy(
                 session, best.amp_hours
             )
             session.amp_hours = best.amp_hours
             session.minutes = best.minutes
             session.source = Source.CLOUD
-            session.cloud_ended = best.ended
+            session.cloud_started = best.started
             self.changed = True
 
     def ended_sessions(self, vehicle: str, since: datetime) -> list[Session]:
@@ -516,7 +527,10 @@ def _dump(session: Session) -> dict[str, Any]:
         "amp_hours": session.amp_hours,
         "minutes": session.minutes,
         "source": session.source,
-        "cloud_ended": _iso(session.cloud_ended),
+        "cloud_started": _iso(session.cloud_started),
+        # The same value under the name of release 0.3.0, so that it keeps the
+        # link to the record after a downgrade.
+        "cloud_ended": _iso(session.cloud_started),
         "ended_before": _iso(session.ended_before),
         "start_seen": session.start_seen,
         "kilowatt_hours": session.kilowatt_hours,
@@ -548,17 +562,166 @@ def migrate(data: object, old_minor_version: int) -> dict[str, Any]:
     """Bring saved data of an older minor version up to date.
 
     Release 0.2.0 saved minor version 1, without the facts of a charge. They stay
-    unknown for those charges. Data that is not an object holds no sessions.
+    unknown for those charges. Up to minor version 2 (release 0.3.0), the time of
+    a cloud record was taken for the end of the charge, but it is the start. Data
+    that is not an object holds no sessions.
     """
     if not isinstance(data, dict):
         return {}
-    if old_minor_version < 2:
-        sessions = data.get("sessions")
-        for raw in sessions if isinstance(sessions, list) else ():
-            if isinstance(raw, dict):
-                for key in FACTS:
-                    raw.setdefault(key, None)
+    sessions = data.get("sessions")
+    for raw in sessions if isinstance(sessions, list) else ():
+        if not isinstance(raw, dict):
+            continue
+        if old_minor_version < 2:
+            for key in FACTS:
+                raw.setdefault(key, None)
+        if old_minor_version < 3:
+            _migrate_cloud_time(raw)
     return data
+
+
+class _Saved(NamedTuple):
+    """Times of a session saved by release 0.3.0 that has a cloud record."""
+
+    cloud: datetime
+    started: datetime
+    last_seen: datetime
+    ended: datetime | None
+    minutes: int | None
+    amp_hours: float | None
+    start_seen: bool
+    # When the session was created, from its ID. None if the ID does not tell.
+    created: datetime | None
+
+    @property
+    def shifted(self) -> bool:
+        """Return whether release 0.3.0 moved the start to the record."""
+        return (
+            not self.start_seen
+            and self.minutes is not None
+            and self.started == self.cloud - timedelta(minutes=self.minutes)
+        )
+
+    @property
+    def first_seen(self) -> datetime:
+        """Return the latest time by which Home Assistant first saw the charge.
+
+        Only needed where release 0.3.0 moved the start, which lost it. It was
+        by the start of the record, which 0.3.0 only took if it came later, by
+        the last message, and by the creation of the session, which came at
+        most START_MAX_AGE after it.
+        """
+        bound = min(self.cloud, self.last_seen)
+        created = self.created
+        if created is not None and self.started < created <= (
+            self.last_seen + START_MAX_AGE
+        ):
+            bound = min(bound, created)
+        return bound
+
+    @property
+    def wrong_record(self) -> bool:
+        """Return whether the record is another charge."""
+        if self.minutes == 0 and (self.amp_hours or 0) < BLIP_CHARGE:
+            # A record of nothing, from touching the clamps.
+            return True
+        if self.start_seen:
+            if abs(self.cloud - self.started) > CLOUD_MATCH:
+                return True
+        # Home Assistant joined the charge, so its record started before Home
+        # Assistant first saw it, or within CLOUD_MATCH after.
+        elif (
+            self.cloud
+            > (self.first_seen if self.shifted else self.started) + CLOUD_MATCH
+        ):
+            return True
+        if self.ended is None or self.ended == self.cloud or self.minutes is None:
+            return False
+        # An end Home Assistant saw has to match the end of the record.
+        record_end = self.cloud + timedelta(minutes=self.minutes)
+        return abs(record_end - self.ended) > CLOUD_MATCH
+
+
+def _migrate_cloud_time(raw: dict[str, Any]) -> None:
+    """Read the time of the cloud record of a session as its start.
+
+    Release 0.3.0 saved that time as cloud_ended and took it for the end of the
+    charge. A record that cannot belong to the session is released, together
+    with what it set, so that the next look at the history matches the right
+    one. Where the record is right, an end taken from it moves by the duration,
+    and a start moved to it comes back.
+    """
+    if raw.get("cloud_started") is None:
+        raw["cloud_started"] = raw.get("cloud_ended")
+    try:
+        cloud = _time(raw.get("cloud_started"))
+        started = _time(raw.get("started"))
+        ended = _time(raw.get("ended"))
+        minutes = _int(raw.get("minutes"))
+        amp_hours = _float(raw.get("amp_hours"))
+        last_seen = _time(raw.get("last_seen")) or started
+    except TypeError, ValueError:
+        return
+    if cloud is None or started is None or last_seen is None:
+        return
+    saved = _Saved(
+        cloud,
+        started,
+        last_seen,
+        ended,
+        minutes,
+        amp_hours,
+        raw.get("start_seen") is True,
+        _ulid_time(raw.get("id")),
+    )
+    if saved.wrong_record:
+        _release(raw, saved)
+        return
+    if saved.shifted:
+        # The record is the charge, so it started when the record did, unless
+        # Home Assistant saw it first.
+        raw["started"] = min(cloud, saved.first_seen).isoformat()
+    if saved.ended == cloud and saved.minutes is not None:
+        end = max(cloud + timedelta(minutes=saved.minutes), last_seen)
+        raw["ended"] = end.isoformat()
+
+
+def _release(raw: dict[str, Any], saved: _Saved) -> None:
+    """Undo what a record of another charge set in a saved session."""
+    raw.update(
+        cloud_started=None,
+        cloud_ended=None,
+        source=None,
+        amp_hours=None,
+        kilowatt_hours=None,
+        energy_estimated=None,
+    )
+    started = saved.started
+    if saved.shifted:
+        # The start Home Assistant saw is lost. The session keeps the latest
+        # time by which it saw the charge.
+        started = saved.first_seen
+        raw["started"] = started.isoformat()
+    if saved.ended is None or saved.ended == saved.cloud:
+        # The end was not seen. It came before the other charge started.
+        raw["ended"] = saved.last_seen.isoformat()
+        raw["ended_before"] = max(saved.cloud, saved.last_seen).isoformat()
+        raw["minutes"] = None
+        return
+    raw["minutes"] = int((saved.ended - started).total_seconds() // 60)
+
+
+def _ulid_time(value: Any) -> datetime | None:
+    """Return when a session ID was made, or None if it is not a ULID."""
+    if not isinstance(value, str) or (raw := ulid_to_bytes_or_none(value)) is None:
+        return None
+    milliseconds = int.from_bytes(raw[:6], "big")
+    return datetime.fromtimestamp(milliseconds / 1000, UTC)
+
+
+def _blip(record: ChargeRecord) -> bool:
+    """Return whether a record holds nothing, as touching the clamps leaves."""
+    return record.minutes == 0 and record.amp_hours < BLIP_CHARGE
 
 
 def _parse(raw: Any) -> Session | None:
@@ -579,7 +742,7 @@ def _parse(raw: Any) -> Session | None:
             amp_hours=_float(raw.get("amp_hours")),
             minutes=_int(raw.get("minutes")),
             source=Source(raw["source"]) if raw.get("source") else None,
-            cloud_ended=_time(raw.get("cloud_ended")),
+            cloud_started=_time(raw.get("cloud_started") or raw.get("cloud_ended")),
             ended_before=_time(raw.get("ended_before")),
             start_seen=raw.get("start_seen") is True,
             kilowatt_hours=_float(raw.get("kilowatt_hours")),
@@ -595,48 +758,68 @@ def _parse(raw: Any) -> Session | None:
 
 @dataclass(frozen=True, slots=True)
 class _Window:
-    """Where the end of a session lies and which cloud records can be its own."""
+    """Which cloud records can belong to a finished session.
 
-    # The earliest and latest end of the session.
+    A session whose start Home Assistant saw is matched by the start of a record.
+    Otherwise its start is not known and the end of a record has to match.
+    """
+
+    by_start: bool
+    # The earliest and latest start or end of the session.
     earliest: datetime
     latest: datetime
-    # The bounds for the end of its record.
+    # The bounds for the start or end of its record.
     lowest: datetime
     highest: datetime
-    # A record that started clearly before this is another charge.
-    first_start: datetime | None
+    # A record that started after this is a later charge.
+    last_start: datetime
 
     @classmethod
     def of(
         cls, session: Session, ended: datetime, next_start: datetime | None
     ) -> _Window:
         """Return the window of a finished session."""
+        if session.start_seen:
+            highest = session.started + CLOUD_MATCH
+            if next_start is not None:
+                # A record that starts with the next session belongs to that one.
+                highest = min(highest, next_start)
+            return cls(
+                by_start=True,
+                earliest=session.started,
+                latest=session.started,
+                lowest=session.started - CLOUD_MATCH,
+                highest=highest,
+                last_start=highest,
+            )
         latest = session.ended_before or ended
         highest = latest + CLOUD_MATCH
         if session.ended_before is not None and next_start is not None:
             # A record that ends after the next session started belongs to that one.
             highest = min(highest, next_start)
         return cls(
+            by_start=False,
             earliest=ended,
             latest=latest,
             # A record that ended before the session started is an earlier charge.
             lowest=max(ended - CLOUD_MATCH, session.started),
             highest=highest,
-            first_start=session.started - CLOUD_MATCH if session.start_seen else None,
+            # Home Assistant joined the charge late, so its record started before.
+            last_start=session.started + CLOUD_MATCH,
         )
 
+    def key(self, record: ChargeRecord) -> datetime:
+        """Return the time of a record that is matched."""
+        return record.started if self.by_start else record.ended
+
     def distance(self, record: ChargeRecord) -> timedelta | None:
-        """Return how far a record ends from the session, or None if it cannot match."""
-        if not self.lowest <= record.ended <= self.highest:
+        """Return how far a record lies from the session, or None if it cannot match."""
+        key = self.key(record)
+        if not self.lowest <= key <= self.highest or record.started > self.last_start:
             return None
-        if (
-            self.first_start is not None
-            and record.ended - timedelta(minutes=record.minutes) < self.first_start
-        ):
-            return None
-        if record.ended < self.earliest:
-            return self.earliest - record.ended
-        return max(record.ended - self.latest, timedelta(0))
+        if key < self.earliest:
+            return self.earliest - key
+        return max(key - self.latest, timedelta(0))
 
 
 def _iso(value: datetime | None) -> str | None:

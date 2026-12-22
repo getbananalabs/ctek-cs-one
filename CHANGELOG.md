@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.3.1
+
+The time of a record in the CTEK history is the start of the charge, not its end.
+
+- A charge from the CTEK history starts at its time and ends after its duration. Earlier releases took the start for the end, so a charge could take the record of the charge after it, and the history showed shifted starts and ends
+- A charge that Home Assistant followed from its start takes the record that started with it. A charge it joined while it was running takes the record that ended with it and started before Home Assistant saw it, or up to 10 minutes after
+- Records of no length and almost no charge, left by touching the clamps, never replace a charge
+- An end taken from the CTEK history is never earlier than the last data Home Assistant received
+- A charge shows the same end in the list of its charger and of its vehicle
+- A charge from the CTEK history that Home Assistant did not follow shows its real `started`
+- Saved charges of 0.2.0 and 0.3.0 are corrected. A record that cannot belong to its charge is released, with the charge, energy, start and end it brought, and the next look at the CTEK history matches the records again. A charge older than the 30 days of history the integration reads keeps its charge unknown. Where the record is right, an end taken from it moves to the real end, and a start moved to it comes back
+- Known limitation: where 0.3.0 moved the start of a charge that Home Assistant joined while it was running, the time Home Assistant first saw it is lost. The ID of the charge tells it to within 5 minutes, and the start becomes the latest time it can have been. A record of another charge that started within 10 minutes of that time cannot be told from the charge's own and stays
+- 0.3.0 can still read the saved data and keeps the link between each charge and its record
+
 ## 0.3.0
 
 Facts of each charge, kept in Home Assistant, so that a dashboard does not have to work them out from the recorder.

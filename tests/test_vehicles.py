@@ -31,7 +31,14 @@ from custom_components.ctek_cs_one.coordinator import vehicle_identifier
 from custom_components.ctek_cs_one.diagnostics import async_get_config_entry_diagnostics
 
 from .conftest import Clock, add_vehicle, until
-from .fake_cloud import PASSWORD, FakeCloud, device, idle_state, state
+from .fake_cloud import (
+    PASSWORD,
+    FakeCloud,
+    device,
+    history_record,
+    idle_state,
+    state,
+)
 from .test_init import poll, value
 
 type Setup = Callable[[], Awaitable[None]]
@@ -281,9 +288,7 @@ async def test_charge_from_the_cloud_history(
     assert get(hass, FAMILY_TOTAL).state == "0.0"
     ended = clock.utcnow().replace(tzinfo=None)
     month = ended.date().replace(day=1).isoformat()
-    cloud.history[month] = [
-        {"time": ended.isoformat(), "duration": 240, "energy_used": 12.5}
-    ]
+    cloud.history[month] = [history_record(ended, 240, 12.5)]
     await poll(hass, clock)
     assert get(hass, FAMILY_TOTAL).state == "12.5"
     assert get(hass, FAMILY_TOTAL).attributes["charges"][0]["minutes"] == 240
@@ -508,9 +513,7 @@ async def test_end_after_a_gap_takes_the_cloud_history(
 
     ended = (clock.utcnow() - timedelta(minutes=20)).replace(tzinfo=None)
     month = ended.date().replace(day=1).isoformat()
-    cloud.history[month] = [
-        {"time": ended.isoformat(), "duration": 25, "energy_used": 3.5}
-    ]
+    cloud.history[month] = [history_record(ended, 25, 3.5)]
     await poll(hass, clock)
     assert get(hass, FAMILY_TOTAL).state == "3.5"
     assert get(hass, FAMILY_TOTAL).attributes["unmeasured_charges"] == 0
@@ -727,13 +730,9 @@ async def test_facts_of_a_charge_survive_a_restart(
     ended = clock.utcnow().replace(tzinfo=None)
     month = ended.date().replace(day=1).isoformat()
     cloud.history[month] = [
-        {"time": ended.isoformat(), "duration": 5, "energy_used": 0.5},
+        history_record(ended, 5, 0.5),
         # A charge that Home Assistant did not follow.
-        {
-            "time": (ended - timedelta(hours=3)).isoformat(),
-            "duration": 60,
-            "energy_used": 4.0,
-        },
+        history_record(ended - timedelta(hours=3), 60, 4.0),
     ]
     await poll(hass, clock)
     (charge,) = get(hass, FAMILY_TOTAL).attributes["charges"]
@@ -743,8 +742,8 @@ async def test_facts_of_a_charge_survive_a_restart(
     )
     assert charge["energy_estimated"] is False
     unfollowed, followed = get(hass, CHARGER_TOTAL).attributes["charges"]
-    assert followed == {**charge, "ended": followed["ended"], "vehicle": "Family car"}
-    assert datetime.fromisoformat(followed["ended"]) == ended.replace(tzinfo=UTC)
+    # One charge, the same in the list of the charger and of the vehicle.
+    assert followed == {**charge, "vehicle": "Family car"}
     started = ended.replace(tzinfo=UTC) - timedelta(hours=4)
     assert unfollowed == {
         "session_id": None,
@@ -802,7 +801,8 @@ async def test_charges_of_release_0_2_0(
     ):
         assert charge[key] is None, key
     data = hass_storage[f"{DOMAIN}.{entry.entry_id}"]
-    assert (data["version"], data["minor_version"]) == (1, 2)
+    assert (data["version"], data["minor_version"]) == (1, 3)
+    assert data["data"]["sessions"][0]["cloud_started"] == last_seen.isoformat()
     assert data["data"]["sessions"][0]["top_phase"] is None
 
 
@@ -850,9 +850,7 @@ async def test_first_vehicle_added_during_a_charge(
     # it tells the start.
     ended = clock.utcnow().replace(tzinfo=None)
     month = ended.date().replace(day=1).isoformat()
-    cloud.history[month] = [
-        {"time": ended.isoformat(), "duration": 40, "energy_used": 2.0}
-    ]
+    cloud.history[month] = [history_record(ended, 40, 2.0)]
     await poll(hass, clock)
     (charge,) = get(hass, FAMILY_TOTAL).attributes["charges"]
     assert (charge["minutes"], charge["amp_hours"]) == (40, 2.0)

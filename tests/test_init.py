@@ -39,6 +39,7 @@ from .fake_cloud import (
     USERNAME,
     FakeCloud,
     device,
+    history_record,
     idle_state,
     offline_device,
     state,
@@ -84,9 +85,10 @@ async def fire_poll(hass: HomeAssistant) -> None:
 async def test_entities(hass: HomeAssistant, cloud: FakeCloud, setup: Setup) -> None:
     now = datetime.now(UTC).replace(tzinfo=None)
     month = now.date().replace(day=1).isoformat()
-    record = {"time": now.isoformat(), "duration": 95, "energy_used": 6.25}
-    old = (now - timedelta(days=31)).isoformat()
-    cloud.history[month] = [record, {**record, "time": old, "energy_used": 50}]
+    cloud.history[month] = [
+        history_record(now, 95, 6.25),
+        history_record(now - timedelta(days=31), 95, 50),
+    ]
     await setup()
     await until(lambda: value(hass, "voltage") == "13.4")
     assert value(hass, "current") == "7.25"
@@ -106,7 +108,8 @@ async def test_entities(hass: HomeAssistant, cloud: FakeCloud, setup: Setup) -> 
     assert value(hass, "firmware", "update") == "off"
     history = hass.states.get("sensor.test_charger_charge_delivered_in_30_days")
     assert history is not None
-    # Without vehicles, the list is the cloud history as in release 0.1.0.
+    # Without vehicles, the list is the cloud history as in release 0.1.0. The
+    # end is the start the cloud reports plus the duration.
     assert history.attributes["charges"] == [
         {
             "ended": now.replace(tzinfo=UTC).isoformat(),
@@ -725,7 +728,7 @@ async def test_history_covers_the_previous_month(
 ) -> None:
     ended = datetime.now(UTC).replace(tzinfo=None) - timedelta(days=29)
     cloud.history[ended.date().replace(day=1).isoformat()] = [
-        {"time": ended.isoformat(), "duration": 60, "energy_used": 5}
+        history_record(ended, 60, 5)
     ]
     await setup()
     assert float(value(hass, "charge_delivered_in_30_days")) == 5

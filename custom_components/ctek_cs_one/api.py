@@ -7,7 +7,7 @@ and never puts payloads, tokens or device identifiers into errors or logs.
 import asyncio
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 import hashlib
 from http import HTTPStatus
 import json
@@ -122,11 +122,20 @@ class ChargerState:
 
 @dataclass(frozen=True, slots=True, order=True)
 class ChargeRecord:
-    """One finished charge."""
+    """One finished charge.
 
-    ended: datetime
+    The service reports its start and its duration in whole minutes, so the end
+    is known to within a minute.
+    """
+
+    started: datetime
     minutes: int
     amp_hours: float
+
+    @property
+    def ended(self) -> datetime:
+        """Return when the charge ended."""
+        return self.started + timedelta(minutes=self.minutes)
 
 
 def hash_password(password: str) -> str:
@@ -251,11 +260,12 @@ def parse_state(text: str) -> ChargerState | None:
 
 def _parse_record(raw: Any) -> ChargeRecord | None:
     raw = _mapping(raw)
-    ended = _timestamp(raw.get("time"))
+    # The time of a record is the start of the charge, not its end.
+    started = _timestamp(raw.get("time"))
     amp_hours = _number(raw.get("energy_used"))
-    if ended is None or amp_hours is None:
+    if started is None or amp_hours is None:
         return None
-    return ChargeRecord(ended, _integer(raw.get("duration")) or 0, amp_hours)
+    return ChargeRecord(started, _integer(raw.get("duration")) or 0, amp_hours)
 
 
 async def refuse_redirects(

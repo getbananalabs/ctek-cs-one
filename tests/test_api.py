@@ -1,7 +1,7 @@
 """Tests of the client."""
 
 import asyncio
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 import json
 
 import pytest
@@ -242,7 +242,10 @@ async def test_history(client: CtekClient, cloud: FakeCloud) -> None:
     ]
     records = await client.async_get_history(DEVICE_ID, date(2026, 12, 21))
     assert len(records) == 1
-    assert records[0].ended == datetime(2026, 12, 4, 9, 30, 15, 250000, tzinfo=UTC)
+    # The time of a record is the start of the charge.
+    started = datetime(2026, 12, 4, 9, 30, 15, 250000, tzinfo=UTC)
+    assert records[0].started == started
+    assert records[0].ended == started + timedelta(minutes=95)
     assert (records[0].minutes, records[0].amp_hours) == (95, 6.25)
     assert await client.async_get_history(DEVICE_ID, date(2026, 11, 1)) == []
 
