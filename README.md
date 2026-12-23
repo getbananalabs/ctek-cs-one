@@ -471,4 +471,4 @@ CTEK CS ONE is released under the [Apache License 2.0](LICENSE). The license cov
 
 **Trademarks:** CTEK, CS ONE and Home Assistant are trademarks of their owners. They are used here only to say which charger and platform the software works with. This project is not affiliated with or endorsed by CTEK.
 
-<p align="center"><sub>© 2026 🍌 <a href="https://bananalabs.twogether.one">Banana Labs</a>, a <a href="https://www.twogether.one">Twogether.One</a> company.</sub></p>
+<p align="center"><sub>© 2026 🍌 <a href="https://bananalabs.twogether.one">Banana Labs</a>.</sub></p>
