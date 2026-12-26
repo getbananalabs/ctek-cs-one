@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.2
+
+Texts only. The integration works the same as 0.3.1.
+
+- The README, SECURITY.md and CONTRIBUTING.md say what a diagnostics file contains, including what Home Assistant adds to it
+- SECURITY.md says who can see a private report
+- The README says that the application key belongs to CTEK and that the project does not help with getting it
+- The setup form no longer refers to the documentation for the application key
+- Updated images
+
 ## 0.3.1
 
 The time of a record in the CTEK history is the start of the charge, not its end.

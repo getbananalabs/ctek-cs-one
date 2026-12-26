@@ -13,7 +13,7 @@
         "data_description": {
           "username": "E-mail, který používáte v aplikaci CTEK.",
           "password": "Heslo, které používáte v aplikaci CTEK. Uloží se jen jeho otisk.",
-          "client_id": "První část klíče aplikace. Postup najdete v dokumentaci.",
+          "client_id": "První část klíče aplikace, který patří společnosti CTEK.",
           "client_secret": "Druhá část klíče aplikace."
         }
       },

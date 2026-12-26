@@ -13,7 +13,7 @@
         "data_description": {
           "username": "The email address you use in the CTEK app.",
           "password": "The password you use in the CTEK app. Only its hash is stored.",
-          "client_id": "The first part of the application key. See the documentation.",
+          "client_id": "The first part of the application key, which belongs to CTEK.",
           "client_secret": "The second part of the application key."
         }
       },

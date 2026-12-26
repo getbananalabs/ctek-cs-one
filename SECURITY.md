@@ -1,6 +1,6 @@
 # Security policy
 
-CTEK CS ONE is a small open-source project with one maintainer. This page says how to report a vulnerability and what you can expect in return.
+CTEK CS ONE is a small open-source project. This page says how to report a vulnerability and what you can expect in return.
 
 ## Supported versions
 
@@ -15,7 +15,7 @@ Fixes are published as a new release. There are no backports to older versions.
 
 Please do not report security problems in a public issue, discussion or pull request.
 
-Report them privately through GitHub: open the **Security** tab of this repository and select **Report a vulnerability**, or go directly to <https://github.com/getbananalabs/ctek-cs-one/security/advisories/new>. Only you and the maintainer can see the report.
+Report them privately through GitHub: open the **Security** tab of this repository and select **Report a vulnerability**, or go directly to <https://github.com/getbananalabs/ctek-cs-one/security/advisories/new>. Only you and the administrators of this repository can see the report.
 
 If you cannot use GitHub's form, open an issue titled "Security contact" with no details, and I will reply with a private way to reach me.
 
@@ -25,14 +25,14 @@ If you cannot use GitHub's form, open an issue titled "Security contact" with no
 - The firmware version of the charger, from its device page in Home Assistant.
 - What an attacker needs: for example a Home Assistant user account, admin rights, access to the local network, or the ability to change a file.
 - The steps to reproduce it, what happens, and what you expected to happen.
-- A diagnostics file, if it helps. It contains no names, identifiers or credentials. Remove anything else you do not want to share.
+- A diagnostics file, if it helps. The integration puts no names, device identifiers or credentials into it. It does contain the times of the current charge, and Home Assistant adds your time zone, details of your system and the list of your custom integrations. Remove anything else you do not want to share.
 - Whether you plan to publish your findings, and when.
 
 **Never send your CTEK password, the application key or a token**, not even privately.
 
 ## What to expect
 
-This is a one-person project, so these targets are deliberately modest:
+This is a small project, so these targets are deliberately modest:
 
 | Step | Target |
 |---|---|
@@ -68,7 +68,7 @@ Out of scope here, please report these to the project concerned:
 Also out of scope:
 
 - Attacks that need admin rights in Home Assistant, or shell or file access to the Home Assistant host. Each of these already gives full control over Home Assistant and its stored credentials.
-- The application key itself. It belongs to the CTEK app and is not secret from anyone who has that app.
+- The application key itself. It belongs to CTEK.
 
 ## Disclosure
 

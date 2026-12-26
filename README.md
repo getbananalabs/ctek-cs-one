@@ -100,7 +100,7 @@ You need:
 | CS ONE Gen 1 | No. It uses Bluetooth only and sends nothing to the cloud |
 
 > [!NOTE]
-> **About the application key.** The CTEK cloud accepts only requests that carry the key of the CTEK app. The key belongs to CTEK, so this project neither includes nor publishes it. The community integration [ctek-ha](https://github.com/dheidelberg/ctek-ha) has it in its code, and the same client ID and client secret work here. Use it at your own discretion: this project is not affiliated with or endorsed by CTEK.
+> **About the application key.** The CTEK cloud accepts only requests that carry the key of the CTEK app. The key belongs to CTEK. This project does not include it, publish it or help with getting it. Whether you may use it is between you and CTEK: this project is not affiliated with or endorsed by CTEK.
 
 ## Install
 
@@ -421,7 +421,7 @@ Replace the entity names if you renamed the charger. To work on the code itself,
 - **One destination.** The integration talks only to `iot.ctek.com`, always over an encrypted connection.
 - **Your password is not stored.** Home Assistant keeps the hash that the service expects, together with the application key. The hash still opens your CTEK account and a weak password can be guessed from it, so protect your backups and use a strong password.
 - **Vehicles stay at home.** Vehicle names and the charge history per vehicle are stored only in Home Assistant.
-- **Safe to share.** Diagnostics and the messages this integration writes to the log contain no email address, key, token, name of a charger or vehicle, or device number.
+- **No names or credentials in diagnostics.** Diagnostics and the messages this integration writes to the log contain no email address, key, token, name of a charger or vehicle, or device number.
 
 To report a vulnerability, please follow [SECURITY.md](SECURITY.md) instead of opening a public issue.
 
@@ -443,7 +443,7 @@ To report a vulnerability, please follow [SECURITY.md](SECURITY.md) instead of o
 | **A charge has no voltage when connected** | Home Assistant joined the charge while it was running or saw no reading while the charger checked the battery, or the charge was recorded by version 0.2.0 or earlier |
 | **`energy_estimated` is `true`** | Home Assistant did not measure the energy of the charge, or its measurement did not agree with the CTEK history: less than 0.1 Ah, a CTEK figure outside half to twice the measurement, or an average outside 10 to 16 V. The energy is then the charge from the CTEK history times 13.6 V |
 
-To report a problem, open the integration in **Settings > Devices & services**, choose **Download diagnostics** from the menu and attach the file to an issue.
+To report a problem, open the integration in **Settings > Devices & services**, choose **Download diagnostics** from the menu and attach the file to an issue. The integration puts no names, device identifiers or credentials into the file. It does contain the readings and the times of the current charge, and Home Assistant adds your time zone, details of your system and the list of your custom integrations. Look through it before you attach it to a public issue.
 
 To change the password or the key, choose **Reconfigure** from the same menu.
 

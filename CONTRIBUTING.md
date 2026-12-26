@@ -1,10 +1,10 @@
 # Contributing
 
-Thank you for helping. This is a small project with one maintainer, so a short, focused issue or pull request gets the fastest answer.
+Thank you for helping. This is a small project, so a short, focused issue or pull request gets the fastest answer.
 
 ## What helps the most
 
-- **Recordings from other chargers**, especially state codes that the integration does not know yet and real errors. Turn on **State code** and **Last reading** on the device page, then attach a diagnostics file to an issue. It contains no names, identifiers or credentials.
+- **Recordings from other chargers**, especially state codes that the integration does not know yet and real errors. Turn on **State code** and **Last reading** on the device page, then attach a diagnostics file to an issue. The integration puts no names, device identifiers or credentials into it. It does contain the times of the current charge, and Home Assistant adds your time zone, details of your system and the list of your custom integrations.
 - **Translations.** `translations/en.json` is the source. Add a file with the same keys for your language.
 - **Bug reports** with the version of the integration and of Home Assistant, what happened and what you expected.
 
