@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.3
+
+Replaces 0.3.2. The integration works the same.
+
 ## 0.3.2
 
 Texts only. The integration works the same as 0.3.1.
