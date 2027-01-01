@@ -30,7 +30,6 @@ from homeassistant.helpers.selector import (
 )
 
 from .api import (
-    Credentials,
     CtekAuthError,
     CtekClientKeyError,
     CtekConnectionError,
@@ -171,17 +170,8 @@ class CtekConfigFlow(ConfigFlow, domain=DOMAIN):
         self, data: Mapping[str, Any], *, need_charger: bool = False
     ) -> dict[str, str]:
         """Sign in and, for a new account, look for a supported charger."""
-        client = create_client(
-            self.hass,
-            Credentials(
-                username=data[CONF_USERNAME],
-                password_hash=data[CONF_PASSWORD_HASH],
-                client_id=data[CONF_CLIENT_ID],
-                client_secret=data[CONF_CLIENT_SECRET],
-            ),
-        )
         try:
-            devices = await client.async_get_devices()
+            devices = await create_client(self.hass, data).async_get_devices()
         except CtekClientKeyError:
             return {CONF_CLIENT_ID: "invalid_client_key"}
         except CtekAuthError:

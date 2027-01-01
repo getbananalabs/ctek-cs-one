@@ -5,14 +5,12 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 import logging
-from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.event import async_call_later
-from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 from homeassistant.util.hass_dict import HassKey
@@ -38,8 +36,6 @@ from .const import (
     LIVE_PROOF,
     POLLS_BEFORE_REMOVAL,
     SESSIONS_SAVE_DELAY,
-    SESSIONS_STORAGE_MINOR_VERSION,
-    SESSIONS_STORAGE_VERSION,
     STALE_ACTIVE,
     STALE_IDLE,
     STREAM_SILENCE_ACTIVE,
@@ -48,7 +44,8 @@ from .const import (
 )
 from .meter import ChargeMeter
 from .phase import Phase, PhaseTracker
-from .sessions import SessionBook, SessionEvent, migrate
+from .sessions import SessionBook, SessionEvent
+from .storage import sessions_store
 from .stream import ChargerStream
 
 _LOGGER = logging.getLogger(__name__)
@@ -63,32 +60,6 @@ type SessionListener = Callable[[SessionEvent], None]
 def vehicle_identifier(vehicle_id: str) -> str:
     """Return the device identifier of a vehicle."""
     return f"vehicle_{vehicle_id}"
-
-
-class SessionStore(Store[dict[str, Any]]):
-    """Storage of the sessions of an account.
-
-    A new minor version only adds fields, so an older release can still read it.
-    """
-
-    async def _async_migrate_func(
-        self,
-        old_major_version: int,
-        old_minor_version: int,
-        old_data: dict[str, Any],
-    ) -> dict[str, Any]:
-        """Bring the data of an older version up to date."""
-        return migrate(old_data, old_minor_version)
-
-
-def sessions_store(hass: HomeAssistant, entry_id: str) -> SessionStore:
-    """Return the storage of the sessions of an account."""
-    return SessionStore(
-        hass,
-        SESSIONS_STORAGE_VERSION,
-        f"{DOMAIN}.{entry_id}",
-        minor_version=SESSIONS_STORAGE_MINOR_VERSION,
-    )
 
 
 @dataclass(slots=True)

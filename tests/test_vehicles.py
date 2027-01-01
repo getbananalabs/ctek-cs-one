@@ -806,6 +806,102 @@ async def test_charges_of_release_0_2_0(
     assert data["data"]["sessions"][0]["top_phase"] is None
 
 
+async def test_store_of_release_0_3_3_is_kept_as_it_is(
+    hass: HomeAssistant,
+    cloud: FakeCloud,
+    setup: Setup,
+    entry: MockConfigEntry,
+    vehicles: dict[str, str],
+    hass_storage: dict[str, Any],
+) -> None:
+    """Data saved by release 0.3.3 is read and saved again without a change."""
+    now = datetime.now(UTC)
+
+    def iso(hours_ago: float) -> str:
+        return (now - timedelta(hours=hours_ago)).isoformat()
+
+    measured = saved(
+        "01MEASURED",
+        now - timedelta(hours=30),
+        vehicles["Family car"],
+        started=iso(32),
+        ended=iso(30),
+        amp_hours=4.25,
+        minutes=120,
+        source="measured",
+        cloud_started=None,
+        cloud_ended=None,
+        ended_before=None,
+        start_seen=True,
+        kilowatt_hours=0.0561,
+        energy_estimated=False,
+        connect_voltage=12.41,
+        disconnect_voltage=13.2,
+        top_phase="float",
+    )
+    from_cloud = saved(
+        "01CLOUD",
+        now - timedelta(hours=10),
+        vehicles["Camper"],
+        started=iso(12),
+        ended=iso(10),
+        confirmed=False,
+        amp_hours=3.0,
+        minutes=118,
+        source="cloud",
+        cloud_started=iso(12),
+        cloud_ended=iso(12),
+        ended_before=None,
+        start_seen=False,
+        kilowatt_hours=0.0408,
+        energy_estimated=True,
+        connect_voltage=None,
+        disconnect_voltage=13.1,
+        top_phase="absorption",
+    )
+    end_unknown = saved(
+        "01UNKNOWN",
+        now - timedelta(hours=5),
+        vehicles["Family car"],
+        started=iso(6),
+        ended=iso(5),
+        amp_hours=None,
+        minutes=None,
+        source=None,
+        cloud_started=None,
+        cloud_ended=None,
+        ended_before=iso(4),
+        start_seen=True,
+        kilowatt_hours=None,
+        energy_estimated=None,
+        connect_voltage=12.6,
+        disconnect_voltage=None,
+        top_phase="bulk",
+    )
+    data = {
+        "sessions": [measured, from_cloud, end_unknown],
+        "preselected": {"TEST-0001": vehicles["Camper"]},
+    }
+    key = f"{DOMAIN}.{entry.entry_id}"
+    hass_storage[key] = {
+        "version": 1,
+        "minor_version": 3,
+        "key": key,
+        "data": json.loads(json.dumps(data)),
+    }
+    cloud.last_state = idle_state()
+    await setup()
+    await until(lambda: value(hass, "phase") == "idle")
+    assert get(hass, SELECT).state == "Camper"
+    original = hass_storage[key]
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    written = hass_storage[key]
+    # Unloading saved the sessions again.
+    assert written is not original
+    assert (written["version"], written["minor_version"]) == (1, 3)
+    assert json.loads(json.dumps(written["data"])) == data
+
+
 async def test_first_vehicle_added_during_a_charge(
     hass: HomeAssistant,
     cloud: FakeCloud,

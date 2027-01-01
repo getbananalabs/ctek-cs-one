@@ -1,26 +1,16 @@
 """The CTEK CS ONE integration."""
 
-from homeassistant.const import (
-    CONF_CLIENT_ID,
-    CONF_CLIENT_SECRET,
-    CONF_USERNAME,
-    Platform,
-)
+from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv, entity_registry as er
 from homeassistant.helpers.device_registry import DeviceEntry
 from homeassistant.helpers.typing import ConfigType
 
-from .api import Credentials
 from .client import create_client
-from .const import CONF_PASSWORD_HASH, DOMAIN, VEHICLE_KEYS
-from .coordinator import (
-    CtekConfigEntry,
-    CtekCoordinator,
-    sessions_store,
-    vehicle_identifier,
-)
+from .const import DOMAIN, VEHICLE_KEYS
+from .coordinator import CtekConfigEntry, CtekCoordinator, vehicle_identifier
 from .services import async_setup_services
+from .storage import sessions_store
 
 PLATFORMS = [
     Platform.BINARY_SENSOR,
@@ -42,16 +32,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
 async def async_setup_entry(hass: HomeAssistant, entry: CtekConfigEntry) -> bool:
     """Set up CTEK CS ONE from a config entry."""
-    client = create_client(
-        hass,
-        Credentials(
-            username=entry.data[CONF_USERNAME],
-            password_hash=entry.data[CONF_PASSWORD_HASH],
-            client_id=entry.data[CONF_CLIENT_ID],
-            client_secret=entry.data[CONF_CLIENT_SECRET],
-        ),
-    )
-    coordinator = CtekCoordinator(hass, entry, client)
+    coordinator = CtekCoordinator(hass, entry, create_client(hass, entry.data))
     await coordinator.async_load_sessions()
     await coordinator.async_config_entry_first_refresh()
     entry.runtime_data = coordinator

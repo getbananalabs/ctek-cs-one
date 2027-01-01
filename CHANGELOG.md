@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.4
+
+Smaller and simpler. The integration works the same, and the saved data and entities do not change.
+
+- The icons are about 60% smaller, with the same pixels
+- Storing the charges and upgrading data saved by older releases moved to its own module
+- One place renews an expired sign-in for every request, and one place builds the connection to CTEK
+- New tests: data saved by 0.3.3 stays as it is after an upgrade, and a record from the CTEK history that belongs to one charge is never given to another
+
 ## 0.3.3
 
 Replaces 0.3.2. The integration works the same.

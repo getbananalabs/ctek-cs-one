@@ -20,8 +20,8 @@ from custom_components.ctek_cs_one.sessions import (
     Source,
     UnknownSessionError,
     describe,
-    migrate,
 )
+from custom_components.ctek_cs_one.storage import migrate
 
 from .fake_cloud import idle_state, state
 
@@ -1199,6 +1199,51 @@ def test_a_record_of_nothing_is_never_taken(book: SessionBook) -> None:
     # A short record with some charge is a charge.
     book.reconcile(CHARGER, [ChargeRecord(at(0.2), 0, 0.02)])
     assert (session.amp_hours, session.source) == (0.02, Source.CLOUD)
+
+
+def test_a_matched_record_is_not_given_to_another_session() -> None:
+    """A record that already gave the charge of one session stays with it."""
+    record = ChargeRecord(at(0), 60, 5.0)
+    taken = {
+        "id": "01TAKEN",
+        "charger": CHARGER,
+        "started": at(0).isoformat(),
+        "last_seen": at(60).isoformat(),
+        "ended": at(60).isoformat(),
+        "vehicle": FAMILY,
+        "confirmed": True,
+        "amp_hours": 5.0,
+        "minutes": 60,
+        "source": "cloud",
+        "cloud_started": at(0).isoformat(),
+    }
+    # Home Assistant joined this one late, and its end lies next to the record.
+    joined = {
+        "id": "01JOINED",
+        "charger": CHARGER,
+        "started": at(55).isoformat(),
+        "last_seen": at(61).isoformat(),
+        "ended": at(61).isoformat(),
+        "vehicle": FAMILY,
+        "confirmed": True,
+        "amp_hours": 0.2,
+        "minutes": 6,
+        "source": "measured",
+    }
+    # On its own, the later session would take the record.
+    alone = SessionBook([FAMILY], {"sessions": [dict(joined)]})
+    alone.reconcile(CHARGER, [record])
+    assert alone.sessions[0].source is Source.CLOUD
+    book = SessionBook([FAMILY], {"sessions": [taken, joined]})
+    book.reconcile(CHARGER, [record])
+    first, second = book.sessions
+    assert first.cloud_started == at(0)
+    assert (second.amp_hours, second.source, second.cloud_started) == (
+        0.2,
+        Source.MEASURED,
+        None,
+    )
+    assert not book.changed
 
 
 def test_end_from_the_record_is_not_before_the_last_message(

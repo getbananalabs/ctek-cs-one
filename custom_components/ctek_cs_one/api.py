@@ -5,7 +5,7 @@ and never puts payloads, tokens or device identifiers into errors or logs.
 """
 
 import asyncio
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 import hashlib
@@ -324,12 +324,9 @@ class CtekClient:
         """Open the live data stream of a charger."""
         path = "/api/v1/socket/devices/transaction/" + quote(device_id, safe=":")
         url = self._base_url.join(URL(path, encoded=True))
-        token = await self._async_token()
-        try:
-            return await self._async_ws_connect(url, token)
-        except CtekUnauthorizedError:
-            token = await self._async_token(rejected=token)
-            return await self._async_ws_connect(url, token)
+        return await self._async_authorized(
+            lambda token: self._async_ws_connect(url, token)
+        )
 
     async def _async_ws_connect(
         self, url: URL, token: str
@@ -353,14 +350,19 @@ class CtekClient:
         except (aiohttp.ClientError, TimeoutError) as err:
             raise CtekConnectionError(type(err).__name__) from None
 
-    async def _async_get(self, path: str, params: dict[str, str] | None = None) -> Any:
-        """Read a resource. Renew the token once if the service rejects it."""
+    async def _async_authorized[T](self, call: Callable[[str], Awaitable[T]]) -> T:
+        """Call with an access token. Renew it once if the service rejects it."""
         token = await self._async_token()
         try:
-            return await self._async_get_once(path, params, token)
+            return await call(token)
         except CtekUnauthorizedError:
-            token = await self._async_token(rejected=token)
-            return await self._async_get_once(path, params, token)
+            return await call(await self._async_token(rejected=token))
+
+    async def _async_get(self, path: str, params: dict[str, str] | None = None) -> Any:
+        """Read a resource."""
+        return await self._async_authorized(
+            lambda token: self._async_get_once(path, params, token)
+        )
 
     async def _async_get_once(
         self, path: str, params: dict[str, str] | None, token: str
